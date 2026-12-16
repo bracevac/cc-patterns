@@ -1,0 +1,56 @@
+\section{Related Work and Conclusion}
+\label{sec:related}
+
+\paragraph{Capture tracking and separation checking in Scala~3}
+Capture calculus $\textsf{CC}_{<:\Box}$~\cite{DBLP:journals/toplas/BoruchGruszeckiOLLB23,whatisinthebox}
+introduced capture sets and explicit box/unbox adaptation to track effect and resource capabilities
+across higher-order and generic Scala~3 code.
+Subsequent work extended capture tracking to degree-of-separation concurrency~\cite{DBLP:journals/pacmpl/XuBO24},
+read-only versus mutable capability classification and peak-based non-interference~\cite{classifying-capabilities},
+fresh existential capabilities in \capless and \capybara~\cite{capybara-draft}, and capability-based
+agent security~\cite{DBLP:conf/cais/OderskyZXBP26}.
+None of those calculi included surface pattern matching, custom extractors, or fallthrough rows:
+they modeled elimination forms solely via primitive projections, \texttt{let}/\texttt{unpack}, or
+Church-encoded eliminators.
+\capypat extends this line of work directly with capturing-type products and sums alongside pure
+boxes $\BOX T$, safe runtime tag refinement, borrowing path-dependent extractors, and two-exit
+pattern typing for linear and mutable capabilities.
+
+\paragraph{Ownership, linearity, and pattern matching}
+Linear and ownership type systems have long grappled with non-destructive inspection versus
+ownership-transferring deconstruction~\cite{DBLP:conf/ifip2/Wadler90,DBLP:conf/sas/Boyland03}.
+Rust's borrow checker~\cite{DBLP:journals/cacm/JungJKD21} checks surface \texttt{match} expressions
+on MIR control-flow graphs, allowing shared (\texttt{\&}) and mutable (\texttt{\&mut}) place borrows
+inside patterns and rolling back unexecuted arm moves along non-matching CFG edges while holding
+guard borrows across pattern guards.
+Linear Haskell~\cite{DBLP:journals/pacmpl/BernardyBNJS18} requires case expressions over a linear
+scrutinee to consume every unpacked linear field exactly once in each branch, without user-defined
+effectful extractors or overloaded pattern equality.
+Mode-based systems for OCaml such as \emph{Data Race Freedom \`a la Mode}~\cite{DBLP:journals/pacmpl/GeorgesPEWDECPD25}
+track uniqueness, contention, and locality across algebraic pattern matching, where all constructors
+are structural and pure.
+Scala~3 occupies a distinct point in this space: object-oriented custom \texttt{unapply} extractors,
+runtime class-tag patterns, boxed generic type arguments, and overloaded \texttt{==} in
+stable-identifier patterns coexist with linear (\texttt{consume}) case classes, necessitating
+\capypat's separation between silent structural rows (\ruleref{T-Case-Struct}) and persistent
+general rows (\ruleref{T-Case-Gen}).
+
+\paragraph{Pattern-matching semantics and logical relations}
+Classical treatments of pattern matching focus on compiling ordered surface clauses into efficient
+decision trees~\cite{DBLP:conf/fpca/Augustsson85,DBLP:conf/ml/Maranget08} and integrating object
+extractors with algebraic data~\cite{emir2007matching}.
+Our goal is complementary: validating capability and separation checking \emph{before} pattern
+compilation so that the checker operates directly on typed surface patterns.
+Our semantic soundness proof follows the Iris/logical-relations tradition~\cite{DBLP:journals/jacm/TimanyKDB24}
+as adapted to capability calculi~\cite{whatisinthebox,classifying-capabilities}, enriched with
+explicit cell deallocation ($\DEAD$) and two-exit pattern contracts ($\mathsf{StepEff}$ and
+$\mathsf{PresLive}$).
+
+\paragraph{Conclusion}
+Checking capture and separation properties on surface patterns right after \texttt{PostTyper}
+simplifies Scala~3's compiler architecture, provided the surface rules faithfully account for
+selective unboxing, box-preserving tag refinement, existential scope avoidance, and the boundary
+between silent structural fallthrough and effectful guards, extractors, or equality methods.
+\capypat shows that all of these mechanisms fit cleanly onto the existing \ccformal and \capybara
+foundation without auxiliary intermediate languages, backed by a complete, axiom-free Lean~4
+soundness proof over concrete mutable stores.

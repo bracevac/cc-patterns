@@ -1,0 +1,11 @@
+name = "cc-patterns"
+version = "0.1.0"
+defaultTargets = ["Patterns"]
+
+[leanOptions]
+pp.unicode.fun = true
+autoImplicit = true
+warningAsError = true
+
+[[lean_lib]]
+name = "Patterns"

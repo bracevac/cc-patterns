@@ -1,0 +1,217 @@
+\section{Capture and Flow-Sensitive Separation Type System}
+\label{sec:typing}
+
+\Cref{fig:subtyping-sep,fig:typing-pat,fig:typing-exp} present the static judgments of \capypat.
+Following \capybara~\cite{classifying-capabilities,capybara-draft}, capability tracking and
+flow-sensitive separation are unified into a single typing relation $\htyp{U}{\G}{e}{E}$, where $U$
+is the computation's outer use budget (recording read-only, read/write, and deallocation accesses)
+and $\G$ tracks the live authority of every capability root in scope.
+
+\subsection{Contexts, Root Authorities, and Demotion}
+\label{sec:typing-ctx}
+
+Capture bindings $c :^{\alpha} B$ in $\G$ carry a root authority
+$\alpha \in \set{\SHARED, \EXCL, \CONSUMABLE, \CONSUMED}$:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item $\SHARED$ classifies unrestricted capabilities that may alias arbitrary other roots;
+  \item $\EXCL$ classifies separate mutable roots introduced by exclusive capture quantification
+    $\CPOLY{\EXCL}{c <: B}{E}$, guaranteed disjoint from all other active separate roots in $\G$
+    but not deallocatable via $\DROPOP$;
+  \item $\CONSUMABLE$ classifies full-ownership linear roots (introduced by $\UNPACK$, linear
+    product unpacking, consuming functions, or initial platform cells) that are pairwise disjoint
+    from other active separate roots and may be transferred or explicitly deallocated;
+  \item $\CONSUMED$ marks a formerly separate root whose ownership has been consumed.
+\end{itemize}
+Both $\EXCL$ and $\CONSUMABLE$ count as active \emph{separate roots} ($\mathsf{sep}(\alpha)$).
+Given a boolean root mask $\mu$, context demotion $\demote{\G}{\mu}$ replaces $c :^{\alpha} B$ with
+$c :^{\CONSUMED} B$ for every $c \in \mu$, leaving term and shape bindings intact so dependent types
+that mention $c$ remain syntactically well-scoped while $\usable{\demote{\G}{\mu}}{U}$ rejects any
+subsequent runtime access through $c$.
+
+\subsection{Subcapturing, Non-Interference, and Sequential Composition}
+\label{sec:typing-sep}
+
+\paragraph{Subcapturing and mutability kinding}
+Subcapturing $\subc{\G}{C_1}{C_2}$ (\Cref{fig:subtyping-sep}) forms a join-semilattice preorder
+extended with variable lookup (\ruleref{SC-Var}, \ruleref{SC-CVar}), access-mode weakening
+$a_1 \le a_2$ (\ruleref{SC-Acc}), and access monotonicity (\ruleref{SC-AccMono}).
+Mutability kinding $\haskind{\G}{C}{m}$ classifies drop-free capture sets as general ($\EPS$,
+\ruleref{K-Eps}) or read-only ($\RO$, \ruleref{K-RO}, closed under subcapturing via \ruleref{K-Sub}).
+
+\paragraph{Usability, exclusivity, and linear consumability}
+The auxiliary predicate $\usable{\G}{U}$ verifies that no variable or root transitively referenced
+by $U$ has authority $\CONSUMED$, and that any $\DROP$ entry in $U$ resolves to an unbound
+$\CONSUMABLE$ root.
+Similarly, $\exclcap{\G}{C}$ requires $C$ to be drop-free and backed solely by active separate
+($\EXCL$ or $\CONSUMABLE$) unbound roots, while $\conscap{\G}{C}$ restricts $C$ to unbound
+$\CONSUMABLE$ roots.
+
+\paragraph{Disjointness, separation, and sequential composition}
+\capypat distinguishes strict location disjointness $\disjcap{\G}{C_1}{C_2}$ from non-interference
+$\sepchk{\G}{C_1}{C_2}$:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item $\disjcap{\G}{C_1}{C_2}$ holds when $C_1$ and $C_2$ resolve to distinct active separate
+    roots $c_1 \neq c_2$ (\ruleref{Disj-Roots}); it is required when forming a linear pair
+    (\ruleref{T-LinPair}), calling a consuming function, or instantiating $\CPOLY{\EXCL}{c}{E}$,
+    where the two capabilities must own non-overlapping heap locations.
+  \item $\sepchk{\G}{C_1}{C_2}$ extends $\disjcap{\G}{C_1}{C_2}$ (\ruleref{Sep-Disj}) with symmetric
+    shared read-only borrows (\ruleref{Sep-RO}): two $\RO$ views of the same mutable cell cannot
+    interfere because neither side holds write or drop permission, whereas an $\EPS$ view and an
+    $\RO$ view of the same cell fail $\sepchk{\G}{}{}$.
+  \item Sequential composition $\seqcomp{\G}{U_1}{\mu}{U_2}$ (\ruleref{SeqComp}) bridges two
+    ordered computations $e_1; e_2$: drop coverage $\dropcov{\G}{U_1}{\mu}$ ensures that $\mu$
+    records every $\CONSUMABLE$ root dropped in $U_1$, and $\forall c \in \mu.\,\disjcap{\G}{\set{c^{\EPS}}}{U_2}$
+    guarantees that $U_2$ touches none of those dropped roots.
+    Whenever $\mathsf{acc}(U_1)$ holds (no drops in $U_1$), $\seqcomp{\G}{U_1}{\emp}{U_2}$ holds
+    trivially with $\demote{\G}{\emp} = \G$ (\leanid{SeqComp.of\_accessOnly}).
+\end{itemize}
+
+\subsection{Safe Tag Refinement and Subtyping}
+\label{sec:typing-sub}
+
+Runtime tag refinement $\tagref{S}{\kappa}{S'}$ (\Cref{fig:subtyping-sep}) specifies how a runtime
+constructor check $\mathsf{hasTag}(v, \kappa)$ narrows shape $S$ to $S'$:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item Testing $\TTOP$ against a primitive tag $\kappa_B \in \set{\formalword{unit}, \formalword{bool}, \formalword{nat}}$
+    yields the corresponding pure base shape $B$ (\ruleref{TR-TopBase}), because primitive values
+    carry no nested capabilities.
+  \item Testing structured shapes ($\BOX T$, $T_1 \times T_2$, $\LINPROD{c}{T_1}{T_2}$) preserves
+    their nested capturing types verbatim (\ruleref{TR-Box}, \ruleref{TR-Prod}, \ruleref{TR-LinProd});
+    testing a sum $T_1 + T_2$ against $\formalword{inl}$ or $\formalword{inr}$ attaches the tag
+    refinement $\TAGGED{\kappa}{(T_1 + T_2)}$ without altering $T_1$ or $T_2$ (\ruleref{TR-Inl},
+    \ruleref{TR-Inr}).
+    Notably, there is no rule narrowing $\TTOP$ to a pure product, sum, or function shape: doing so
+    would erase captured capabilities hidden under $\TTOP$, reproducing bug~\#27610.
+\end{itemize}
+
+Subtyping $\subs{\G}{T_1}{T_2}$ (\Cref{fig:subtyping-sep}) combines subcapturing (\ruleref{Sub-Capt})
+with shape subtyping: mutable cells subtype read-only handles ($\subs{\G}{\TCELL}{\TREADER}$,
+\ruleref{Sub-CellReader}), tag refinements can be forgotten ($\subs{\G}{\TAGGED{\kappa}{S}}{S}$,
+\ruleref{Sub-TagForget}), boxes, products, linear products, sums, and existentials are covariant in
+their components, and arrows/quantifiers are contravariant in parameter bounds and covariant in
+results.
+
+\subsection{Two-Exit Pattern Checking}
+\label{sec:typing-pat}
+
+The pattern judgment (\Cref{fig:typing-pat}) has the form
+\[
+  \G_0;\, \Delta_1;\, L_1 \vdash p \triangleleft T \leadsto \Delta_2;\, L_2 \mid U_{\mathsf{yes}},\, U_{\mathsf{no}},\, \mu
+\]
+where $\G_0$ is the incoming outer context of the \texttt{match} row, $\Delta_1$ is the current
+pattern-extended context, $L_1$ collects pattern-local linear component capabilities already opened
+by enclosing $\LINPAIR{p_1}{p_2}$ patterns, $T$ is the scrutinee type in $\Delta_1$, $\Delta_2$ and
+$L_2$ are the outgoing extended context and pattern-local capability set, $U_{\mathsf{yes}}$ and
+$U_{\mathsf{no}}$ are the outer use budgets on match and mismatch, and $\mu$ marks the outer roots
+of $\G_0$ consumed on match.
+
+\paragraph{Wildcards, literals, stable equality, and binders}
+A wildcard $\wild$ (\ruleref{Pat-Wild}) succeeds without inspecting $v$, charging $\emp$ on both
+exits.
+Literals (\ruleref{Pat-Lit}) inspect the scrutinee's tag and primitive payload, requiring an
+access-only outer budget $U_{\mathsf{ro}}$ such that $\subc{\Delta_1}{\accapply{\cs{T}}{\RO}}{U_{\mathsf{ro}} \cup L_1}$;
+stable-identifier equality $\STABLE{y}$ (\ruleref{Pat-Stable}) additionally charges $\set{y^{\RO}}$.
+Variable binding $x \aspat p$ (\ruleref{Pat-Bind}) runs $p$ and appends $x : T_x$ (for any supertype
+$\subs{\Delta_2}{T}{T_x}$) to $\Delta_2$ without adding to $U_{\mathsf{yes}}$ or $U_{\mathsf{no}}$.
+
+\paragraph{Selective unboxing and tag refinement}
+\ruleref{Pat-Open} checks $\OPENPAT{p}$ against $T <: (\BOX T_{\mathsf{in}}) \capt C_{\mathsf{box}}$:
+opening the box charges $\accapply{C_{\mathsf{box}}}{\RO}$ (reading the box container) together with
+$\cs{T_{\mathsf{in}}}$ (exposing the boxed capabilities to the surrounding scope) via an access-only
+budget $U_{\mathsf{open}}$, and checks $p$ against $T_{\mathsf{in}}$.
+Because \ruleref{Pat-Wild} does not apply \ruleref{Pat-Open}, matching $(\BOX T_1 \times \BOX T_2) \capt \emp$
+against $\PAIR{\OPENPAT{a}}{\wild}$ charges $\cs{T_1}$ while never opening $\BOX T_2$---even if
+$T_2$'s underlying capability has already been dropped (\Cref{sec:overview-storage}).
+Type-tag patterns $(\TYPEDPAT{\kappa}{p})$ (\ruleref{Pat-Typed}) charge $\accapply{C}{\RO}$ for the
+tag test and refine $S \capt C$ to $S' \capt C$ via $\tagref{S}{\kappa}{S'}$, keeping nested boxes
+inside $S'$ intact.
+
+\paragraph{Sums, products, and linear products}
+In \ruleref{Pat-Inl} and \ruleref{Pat-Pair}, testing the outer constructor charges only the
+read-only container footprint $\accapply{C}{\RO}$.
+In \ruleref{Pat-Pair}, subpattern $p_2$ is checked under $\demote{\G_0}{\mu_1}$ with
+$\seqcomp{\G_0}{U_{y1}}{\mu_1}{(U_{y2} \cup U_{n2})}$ so linear outer capabilities consumed while
+matching $p_1$ cannot be reused while matching $p_2$.
+Notice how the mismatch budget $U_{\mathsf{no}}'$ depends on $\mathsf{struct}$:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item If the composite pattern is structural, \Cref{thm:structural-silent} guarantees that a miss
+    performs zero heap operations, so $U_{\mathsf{no}}'$ collapses to the access-only budget
+    $U_{\mathsf{ro}}$.
+  \item Otherwise (e.g., if $p_2$ invokes a custom extractor after $p_1$ matched), $p_1$'s match
+    effects $U_{y1}$ have already run before $p_2$ fails, so $U_{\mathsf{no}}'$ retains
+    $U_{\mathsf{ro}} \cup U_{n1} \cup U_{y1} \cup U_{n2}$.
+\end{itemize}
+
+\ruleref{Pat-LinPair} handles linear case-class deconstruction $\LINPAIR{p_1}{p_2}$ against
+$(\LINPROD{c}{T_1}{T_2}) \capt C_{\mathsf{lin}}$:
+it verifies that $C_{\mathsf{lin}}$ is linear ($\conscap{\Delta_1}{C_{\mathsf{lin}}}$), records its
+consumed roots in $\mu_{\mathsf{loc}}$ (whose restriction to $\G_0$ is $\mu_1$), charges
+$C_{\mathsf{lin}} \cup \accapply{C_{\mathsf{lin}}}{\DROP}$ to the match budget $U_{\mathsf{lin}}$,
+demotes $\Delta_1$ by $\mu_{\mathsf{loc}}$, and pushes two fresh $\CONSUMABLE$ component roots
+$c_1, c_2$ onto $\Delta_1'$ and $L_1'$.
+Subpatterns $p_1$ and $p_2$ then inspect $T_1[c := c_1]$ and $T_2[c := c_2]$, paying for any nested
+component accesses out of $L_1'$ while prevented from aliasing the demoted outer container root.
+By \Cref{thm:structural-silent}, when $\mathsf{struct}(\LINPAIR{p_1}{p_2})$
+holds, the failure budget $U_{\mathsf{no}}'$ is simply $U_{\mathsf{ro}}$ (drop-free), whereas on a
+hit $U_{\mathsf{yes}}$ includes $U_{\mathsf{lin}}$ (recording transfer/consumption of $\mu_1$).
+
+\paragraph{Alternatives and borrowing custom extractors}
+Alternative patterns $p_1 \alt p_2$ join their output contexts via $\ctxle{\Delta_{2a}}{\Delta_2}$
+and $\ctxle{\Delta_{2b}}{\Delta_2}$ (\leanid{CtxJoinLe}), which allows covariant subtyping on
+pattern-bound term variables and demotes any root that was consumed in either arm so only authorities
+valid on both exits survive.
+When $p_1$ is structural (\ruleref{Pat-Alt-Struct}), a miss in $p_1$ leaves $\G_0$ untouched for
+$p_2$; otherwise (\textsc{Pat-Alt-Gen}), $p_2$ is checked under $\demote{\G_0}{\mu_1}$.
+
+Custom extractors $\VIEWPAT{f}{p}$ require $f$ in $\G_0$ to have a non-consuming arrow type
+$(x : T_{\mathsf{in}}) \to (T_{\mathsf{fail}} + T_{\mathsf{ok}}) \capt D$, modeling Scala~3's
+prohibition of \smallcode{@consume} on \smallcode{unapply} (\smallcode{Setup.checkProperConsume}).
+\ruleref{Pat-View-Dep} handles path-dependent extractors applied to an outer scrutinee variable
+$z \in \G_0$: it refines $T_z$ to the singleton capture set $\refinecs{T_z}{\set{z^{\EPS}}}$,
+substitutes $z$ into the dependent success payload $T_{\mathsf{ok}}[x := z]$, and charges
+$\set{f^{\EPS}, z^{\EPS}}$ to both $U_{\mathsf{yes}}$ and $U_{\mathsf{no}}$ (since the extractor runs
+before returning either $\INR$ or $\INL$).
+When $\VIEWPAT{f}{p}$ appears nested inside another pattern where the intermediate value is not a
+fixed outer variable $z$, \textsc{Pat-View-Val} (\leanid{ChecksPat.view\_val}) applies whenever
+$x \notin \mathsf{fv}(T_{\mathsf{ok}})$, charging an access-only outer bound $U_{\mathsf{arg}}$ on
+$\cs{T}$.
+
+\subsection{Expression Typing and Match Rows}
+\label{sec:typing-exp}
+
+\Cref{fig:typing-exp} shows selected rules of $\htyp{U}{\G}{e}{E}$.
+Variable lookup (\ruleref{T-Var}) refines $x : S \capt C$ to $S \capt \set{x^{\EPS}}$ with empty
+step effect $\emp$; if $S$ is a pure shape ($\TUNIT, \TBOOL, \TNAT$, or $\BOX T$), \ruleref{T-VarPure}
+strips its capture set completely to $S \capt \emp$ while requiring only $\RO$ usability on $x$.
+Boxing $\TBOX(x)$ (\ruleref{T-Box}) produces $(\BOX T) \capt \emp$ with effect $\emp$, while
+unboxing $\UNBOX(x)$ (\ruleref{T-Unbox}) charges $\accapply{C_{\mathsf{box}}}{\RO} \cup \cs{T}$.
+Allocation (\ruleref{T-Alloc}) and linear pair construction (\ruleref{T-LinPair}) return existential
+packages $\EXCAP{c} T$ opened by $\UNPACK$ (\ruleref{T-Unpack}), which binds $c :^{\CONSUMABLE} \TTOP$
+and requires $c, x \notin \mathsf{fv}(E)$ (enforcing scope avoidance, \#27611).
+
+At closure boundaries (\ruleref{T-Abs}, and analogously consuming, type, and capture abstractions),
+any separate root $c$ not retained in the kept mask $\kappa$ (where $\forall c \in \kappa.\,\subc{\G}{\set{c^{\EPS}}}{C}$)
+is demoted in $\G_{\kappa}$.
+This ensures that a closure body can rely only on separate roots captured in $C$, which the caller
+proves live at invocation time (\ruleref{T-App}).
+
+Finally, \ruleref{T-Case-Struct} and \ruleref{T-Case-Gen} capture the exact distinction between
+structural rollback and persistent fallthrough:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item \textbf{Guardless structural row (\ruleref{T-Case-Struct}):} Requires $\mathsf{struct}(p)$
+    and $\mathsf{acc}(U_{\mathsf{no}})$.
+    On a hit, the branch body $e$ runs in $\Delta_{\mathsf{out}}$ under budget
+    $U_{\mathsf{body}} \cup L_{\mathsf{out}}$, separated from the pattern's match budget
+    $U_{\mathsf{yes}}$ via $\seqcomp{\G}{U_{\mathsf{yes}}}{\mu}{U_{\mathsf{body}}}$.
+    On a miss, because $p$ is structural and guardless, no cell was dropped or mutated; the fallback
+    branch $u$ is therefore checked in the \emph{original, un-demoted} context $\G$ (\#27644).
+  \item \textbf{General / guarded row (\ruleref{T-Case-Gen}):} Covers rows with a guard $g$ or a
+    non-structural pattern (custom extractors or $\STABLE{y}$).
+    Here the guard $g$ runs in $\Delta_{\mathsf{out}}$ after $U_{\mathsf{yes}}$ (demoting $\G$ by
+    $\mu_p$), and may itself consume both outer roots and pattern-local linear roots $L_{\mathsf{out}}$;
+    sequential composition $\seqcomp{\Delta_{\mathsf{out}}}{U_g \cup L_{\mathsf{out}}}{\mu_{g,\mathsf{loc}}}{U_{\mathsf{body}} \cup L_{\mathsf{body}}}$
+    prevents $e$ from reusing anything dropped by $g$.
+    Because either $p$ or $g$ may fail after performing side effects or drops, the fallback $u$ must
+    be checked in $\demote{\G}{(\mu_p \cup \mu_g)}$ with
+    $\seqcomp{\G}{U_{\mathsf{yes}} \cup U_{\mathsf{no}} \cup U_g}{\mu_p \cup \mu_g}{U_{\mathsf{fall}}}$.
+\end{itemize}

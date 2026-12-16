@@ -1,0 +1,92 @@
+\begin{figure}[!tp]
+\rulefigsetup
+
+\judgheader[($\sigma\lbrack\ell\rbrack$ denotes heap lookup)]{Selected Expression Evaluation Rules}{\evalexp{\sigma}{\rho}{e}{\sigma'}{\tau}{v}}
+\begin{mathpar}
+  \infrule[\ruledef{E-Alloc}]
+    {\rho(x) = n \andalso \ell = |\sigma| \andalso \sigma' = \sigma \cdot \LIVE{n}}
+    {\evalexp{\sigma}{\rho}{\ALLOCOP(x)}{\sigma'}{[\mathsf{alloc}(\ell)]}{\ell}}
+
+  \infrule[\ruledef{E-Read}]
+    {\rho(x) = \ell \andalso \sigma[\ell] = \LIVE{n}}
+    {\evalexp{\sigma}{\rho}{\READOP(x)}{\sigma}{[\mathsf{read}(\ell)]}{n}}
+
+  \infrule[\ruledef{E-Write}]
+    {\rho(x) = \ell \andalso \rho(y) = n \andalso \sigma[\ell] = \LIVE{m} \andalso \sigma' = \sigma[\ell \mapsto \LIVE{n}]}
+    {\evalexp{\sigma}{\rho}{\WRITEOP(x, y)}{\sigma'}{[\mathsf{write}(\ell)]}{()}}
+
+  \infrule[\ruledef{E-Drop}]
+    {\rho(x) = \ell \andalso \sigma[\ell] = \LIVE{m} \andalso \sigma' = \sigma[\ell \mapsto \DEAD]}
+    {\evalexp{\sigma}{\rho}{\DROPOP(x)}{\sigma'}{[\mathsf{drop}(\ell)]}{()}}
+
+  \infrule[\ruledef{E-Case-Hit}]
+    {\evalpat{\sigma}{\rho;\,\rho}{\rho(z)}{p}{\HIT{\rho_1}{\sigma_1}{\tau_1}} \andalso
+     \evalexp{\sigma_1}{\rho_1}{e}{\sigma_2}{\tau_2}{v}}
+    {\evalexp{\sigma}{\rho}{\CASE z \OF p \Rightarrow e \ELSE u}{\sigma_2}{\tau_1 \cdot \tau_2}{v}}
+
+  \infrule[\ruledef{E-Case-Miss}]
+    {\evalpat{\sigma}{\rho;\,\rho}{\rho(z)}{p}{\MISS{\sigma_1}{\tau_1}} \andalso
+     \evalexp{\sigma_1}{\rho}{u}{\sigma_2}{\tau_2}{v}}
+    {\evalexp{\sigma}{\rho}{\CASE z \OF p \Rightarrow e \ELSE u}{\sigma_2}{\tau_1 \cdot \tau_2}{v}}
+
+  \infrule[\ruledef{E-CaseG-Hit}]
+    {\evalpat{\sigma}{\rho;\,\rho}{\rho(z)}{p}{\HIT{\rho_1}{\sigma_1}{\tau_1}} \andalso
+     \evalexp{\sigma_1}{\rho_1}{g}{\sigma_2}{\tau_2}{\TTRUE} \andalso
+     \evalexp{\sigma_2}{\rho_1}{e}{\sigma_3}{\tau_3}{v}}
+    {\evalexp{\sigma}{\rho}{\CASEG z \OF p \;\IFG g \Rightarrow e \ELSE u}{\sigma_3}{\tau_1 \cdot \tau_2 \cdot \tau_3}{v}}
+
+  \infrule[\ruledef{E-CaseG-GuardMiss}]
+    {\evalpat{\sigma}{\rho;\,\rho}{\rho(z)}{p}{\HIT{\rho_1}{\sigma_1}{\tau_1}} \andalso
+     \evalexp{\sigma_1}{\rho_1}{g}{\sigma_2}{\tau_2}{\TFALSE} \andalso
+     \evalexp{\sigma_2}{\rho}{u}{\sigma_3}{\tau_3}{v}}
+    {\evalexp{\sigma}{\rho}{\CASEG z \OF p \;\IFG g \Rightarrow e \ELSE u}{\sigma_3}{\tau_1 \cdot \tau_2 \cdot \tau_3}{v}}
+\end{mathpar}
+
+\judgheader[($o \in \set{\HIT{\rho'}{\sigma'}{\tau},\, \MISS{\sigma'}{\tau}}$)]{Selected Pattern Evaluation Rules}{\evalpat{\sigma}{\rho_0;\,\rho_1}{v}{p}{o}}
+\begin{mathpar}
+  \infax[\ruledef{P-Wild}]
+    {\evalpat{\sigma}{\rho_0;\,\rho_1}{v}{\wild}{\HIT{\rho_1}{\sigma}{[]}}}
+
+  \infrule[\ruledef{P-Stable}]
+    {\mathsf{primEq}(v, \rho_0(y)) = \mathit{eq} \andalso
+     o = \text{if } \mathit{eq} \text{ then } \HIT{\rho_1}{\sigma}{[]} \text{ else } \MISS{\sigma}{[]}}
+    {\evalpat{\sigma}{\rho_0;\,\rho_1}{v}{\STABLE{y}}{o}}
+
+  \infrule[\ruledef{P-Bind}]
+    {\evalpat{\sigma}{\rho_0;\,\rho_1}{v}{p}{\HIT{\rho_2}{\sigma'}{\tau}}}
+    {\evalpat{\sigma}{\rho_0;\,\rho_1}{v}{x \aspat p}{\HIT{(\rho_2, x \mapsto v)}{\sigma'}{\tau}}}
+
+  \infrule[\ruledef{P-Open}]
+    {\evalpat{\sigma}{\rho_0;\,\rho_1}{u}{p}{o}}
+    {\evalpat{\sigma}{\rho_0;\,\rho_1}{\TBOX(u)}{\OPENPAT{p}}{o}}
+
+  \infrule[\ruledef{P-Typed}]
+    {o = \text{if } \mathsf{hasTag}(v, \kappa) \text{ then } o' \text{ else } \MISS{\sigma}{[]} \andalso
+     (\mathsf{hasTag}(v, \kappa) \implies \evalpat{\sigma}{\rho_0;\,\rho_1}{v}{p}{o'})}
+    {\evalpat{\sigma}{\rho_0;\,\rho_1}{v}{\TYPEDPAT{\kappa}{p}}{o}}
+
+  \infrule[\ruledef{P-LinPair-Hit}]
+    {\evalpat{\sigma}{\rho_0;\,\rho_1}{v_1}{p_1}{\HIT{\rho_2}{\sigma_1}{\tau_1}} \andalso
+     \evalpat{\sigma_1}{\rho_0;\,\rho_2}{v_2}{p_2}{\HIT{\rho_3}{\sigma_2}{\tau_2}}}
+    {\evalpat{\sigma}{\rho_0;\,\rho_1}{\LINPAIR{v_1}{v_2}}{\LINPAIR{p_1}{p_2}}{\HIT{\rho_3}{\sigma_2}{\tau_1 \cdot \tau_2}}}
+
+  \infrule[\ruledef{P-Alt-Right}]
+    {\evalpat{\sigma}{\rho_0;\,\rho_1}{v}{p_1}{\MISS{\sigma_1}{\tau_1}} \andalso
+     \evalpat{\sigma_1}{\rho_0;\,\rho_1}{v}{p_2}{o_2}}
+    {\evalpat{\sigma}{\rho_0;\,\rho_1}{v}{p_1 \alt p_2}{\tau_1 \cdot o_2}}
+
+  \infrule[\ruledef{P-View-Hit}]
+    {\rho_0(f) = \langle \rho_f, \lambda x.\,e_f \rangle \andalso
+     \evalexp{\sigma}{\rho_f, x \mapsto v}{e_f}{\sigma_1}{\tau_1}{\INR(u)} \andalso
+     \evalpat{\sigma_1}{\rho_0;\,\rho_1}{u}{p}{o}}
+    {\evalpat{\sigma}{\rho_0;\,\rho_1}{v}{\VIEWPAT{f}{p}}{\tau_1 \cdot o}}
+
+  \infrule[\ruledef{P-View-Miss}]
+    {\rho_0(f) = \langle \rho_f, \lambda x.\,e_f \rangle \andalso
+     \evalexp{\sigma}{\rho_f, x \mapsto v}{e_f}{\sigma_1}{\tau_1}{\INL(u)}}
+    {\evalpat{\sigma}{\rho_0;\,\rho_1}{v}{\VIEWPAT{f}{p}}{\MISS{\sigma_1}{\tau_1}}}
+\end{mathpar}
+\caption{Selected big-step operational semantics of expressions and patterns over concrete mutable stores ($\tau_1 \cdot o$ prepends trace $\tau_1$ to the trace of outcome $o$; reading, writing, or dropping a $\DEAD$ cell yields $\ERR$).}
+\Description{Inference rules for big-step evaluation of expressions and patterns over mutable stores with live and dead cells and event traces.}
+\label{fig:eval}
+\end{figure}

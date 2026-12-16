@@ -1,0 +1,118 @@
+\section{Introduction}
+\label{sec:intro}
+
+Scala~3's experimental capture checking~\cite{DBLP:journals/toplas/BoruchGruszeckiOLLB23,whatisinthebox}
+and separation checking~\cite{classifying-capabilities,capybara-draft} statically track which
+capabilities values may retain and when stateful resources may be aliased or consumed.
+Until recently, both checkers ran relatively late in the compiler pipeline, after the
+\texttt{PatternMatcher} phase had already compiled surface \texttt{match} expressions into low-level
+decision trees of runtime type tests, casts, field projections, and labeled jumps~\cite{emir2007matching}.
+In recent compiler revisions (Scala~3 PRs~\#27643 and~\#27644), capture and separation checking
+were moved immediately after \texttt{PostTyper}, ahead of pattern compilation.
+Running capability analyses early avoids having to reconstruct source-level types and scoping
+invariants across compiler-synthesized casts and label jumps, and gives users diagnostics phrased in
+terms of the patterns they wrote.
+At the same time, it requires direct typing and flow-sensitive separation rules for surface pattern
+matching.
+
+Designing sound rules for Scala~3's surface patterns turns out to be subtle for two reasons, corresponding
+to the two capability analyses.
+
+\paragraph{Boxes, direct fields, and tag refinement in capture checking}
+In Scala~3's capture calculus \ccformal~\cite{whatisinthebox}, type variables range over
+\emph{shape types} (types stripped of top-level capture sets), and type arguments that capture
+capabilities are wrapped in explicit boxes $\BOX T$ at generic instantiation sites.
+A generic tuple \smallcode{(x, y)} of type \smallcode{Tuple2[() ->\{c\} Unit, () ->\{d\} Unit]}
+stores two boxed fields and therefore has an empty outer capture set; capabilities are charged only
+when a field is accessed and unboxed.
+By contrast, a monomorphic case class \smallcode{case class Raw(a: () => Unit, b: () => Unit)}
+stores its capturing fields directly, and a parameterized case class
+\smallcode{case class Node[X](file: File\textasciicircum, elem: X)} mixes a direct capturing field
+with a boxed generic one.
+Surface pattern matching must account for all three representations uniformly:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item \emph{Selective binder unboxing:} Matching a generic pair against \smallcode{case (a, \_)}
+    unboxes the first component for binder \smallcode{a} while leaving the wildcard component
+    untouched, so an enclosing closure captures \smallcode{\{c\}} rather than \smallcode{\{c, d\}}.
+    In a heap with explicit resource deallocation, \smallcode{a} remains valid even if the capability
+    inside the ignored second box has already been dropped.
+  \item \emph{Box-preserving tag refinement:} Runtime type-test patterns (\smallcode{case x: Some[\_]})
+    and constructor tags refine the scrutinee's outer shape.
+    During the implementation of pre-lowering pattern checking, we discovered a soundness bug
+    (\#27610) where narrowing \smallcode{Option[() ->\{c\} Unit]} stripped the nested box on the
+    payload, allowing an effectful closure to be extracted at the pure type \smallcode{() -> Unit}.
+    Right-nested cons-tuple patterns (\smallcode{a *: b *: \_}) exhibit an analogous issue along
+    generic tuple spines.
+  \item \emph{Binder and match-return avoidance:} Alternative patterns (\smallcode{p1 | p2})
+    must join binder types and capability authorities across arms, while match results that return
+    freshly allocated or pattern-local capabilities must pack them existentially (\#27611)
+    rather than leaking dead scope binders.
+\end{itemize}
+
+\paragraph{Fallthrough rollback versus persistence in separation checking}
+Separation checking~\cite{classifying-capabilities,capybara-draft} extends capture tracking with
+read-only views ($\RO$), exclusive mutable capabilities, and linear (\smallcode{consume}) resources.
+Deconstructing a linear case class transfers ownership from the outer scrutinee to its unpacked
+component bindings so that the scrutinee and its extracted fields cannot be used simultaneously.
+Unlike \smallcode{let} or \smallcode{unpack}, however, a pattern row may fail and fall through to
+subsequent cases:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item \emph{Guardless structural rollback:} When a row consists solely of structural tests
+    (constructors, literals, type tags, boxes, and binders) without a guard, matching is free of
+    heap effects.
+    If \smallcode{case Wrap(x, true) => x.set(0)} fails because the boolean field is \smallcode{false},
+    ownership transfer to \smallcode{x} never takes effect and the subsequent row
+    \smallcode{case Wrap(y, \_) => y.set(1)} may still consume the scrutinee (\#27644).
+  \item \emph{Guarded, extractor, and overloaded-\smallcode{==} persistence:} Once a row executes
+    user code---whether in a pattern guard \smallcode{if g}, a custom \smallcode{unapply} extractor,
+    or an overloaded \smallcode{==} method invoked by a stable-identifier pattern
+    \smallcode{case `target` =>}---that code can mutate, drop, or stash an alias to an extracted
+    capability before causing the row to fail (Scala~3 commit \smallcode{9043d34217}).
+    Any capability consumed by the pattern or guard must therefore remain consumed on fallthrough,
+    and custom \smallcode{unapply} methods cannot carry \smallcode{@consume} parameters.
+\end{itemize}
+
+\paragraph{A direct foundation: \capypat}
+Rather than splitting capture checking, pattern compilation, and ownership replay across separate
+calculi, we address all of these phenomena directly within a single sequential calculus, \capypat,
+built on the established foundations of \ccformal~\cite{whatisinthebox},
+\capless~\cite{capybara-draft}, and capability classification~\cite{classifying-capabilities}.
+Two design choices keep the system compact.
+First, \capypat stratifies types into \emph{shapes} $S$, \emph{capturing types} $T = S \capt C$, and
+\emph{existential result types} $E ::= T \mid \EXCAP{c} T$: type variables $X$ range over shapes
+and $\BOX T$ is a pure shape, while products $T_1 \times T_2$ and sums $T_1 + T_2$ take capturing
+types directly.
+This stratification represents unboxed case classes as $(T_1 \times T_2) \capt C$, boxed generic
+tuples $(X \capt \emp \times Y \capt \emp) \capt \emp$ via instantiation $X \coloneqq \BOX A$, and
+mixed case classes without auxiliary storage-mode annotations, alongside linear products
+$\LINPROD{c}{T_1}{T_2}$ for consumable case classes.
+Second, a single \emph{two-exit pattern judgment} tracks both the match budget $U_{\mathsf{yes}}$
+and the mismatch budget $U_{\mathsf{no}}$ together with a consumed-root mask $\mu$.
+For structural patterns, operational evaluation is provably store-invariant and silent, allowing
+$U_{\mathsf{no}}$ to collapse to a drop-free read-only budget so guardless structural rows leave the
+incoming context un-demoted on fallthrough.
+
+\paragraph{Contributions}
+This report makes the following contributions:
+\begin{enumerate}[leftmargin=1.8em,itemsep=2pt,topsep=3pt]
+  \item \textbf{Motivating analysis of pre-lowering pattern checking (\Cref{sec:overview}):}
+    We distill the interaction between Scala~3's surface pattern forms, boxed generic storage,
+    flow-sensitive linear consumption, custom extractors, and stable-identifier equality into
+    concrete positive and negative test cases derived from PRs~\#27643 and~\#27644.
+  \item \textbf{The \capypat calculus and two-exit pattern system (\Cref{sec:syntax,sec:typing}):}
+    We formalize \capypat in monadic normal form with a three-element access-composition monoid
+    ($\RO, \EPS, \DROP$), capturing-type products and sums, pure explicit boxes $\BOX T$, linear
+    products, path-dependent borrowing extractors, safe runtime tag refinement, and two-exit
+    pattern typing distinguishing guardless structural rows from guarded and non-structural rows.
+  \item \textbf{Store-backed semantic soundness (\Cref{sec:metatheory}):}
+    We interpret \capypat over a concrete mutable store supporting allocation, reading, mutation,
+    explicit cell deallocation ($\DROPOP$), and event traces.
+    Via a Kripke logical relation, we prove termination, absence of runtime errors (including
+    use-after-drop and double-drop), capture and trace prediction, read-only frame immutability,
+    and concrete heap non-aliasing for separated mutable cells.
+  \item \textbf{Complete Lean~4 mechanization and compiler case studies (\Cref{sec:scala}):}
+    The entire development---20 modules comprising roughly 3{,}000 declarations, zero custom axioms,
+    and zero \texttt{sorry}s, independently rechecked with \texttt{leanchecker}---is mechanized in
+    Lean~4~\cite{DBLP:conf/cade/Moura021}, including executable store derivations and soundness
+    counterexamples for issues~\#27643, \#27644, \#27610, \#27611, and~\smallcode{9043d34217}.
+\end{enumerate}

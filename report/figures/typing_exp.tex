@@ -1,0 +1,90 @@
+\begin{figure}[!tp]
+\rulefigsetup
+
+\judgheader[($\refinecs{(S \capt C)}{D} \triangleq S \capt D$)]{Selected Expression Typing and Match-Row Rules}{\htyp{U}{\G}{e}{E}}
+\begin{mathpar}
+  \infrule[\ruledef{T-Var}]
+    {(x : T) \in \G \andalso \usable{\G}{\set{x^{\EPS}}}}
+    {\htyp{\emp}{\G}{x}{\refinecs{T}{\set{x^{\EPS}}}}}
+
+  \infrule[\ruledef{T-VarPure}]
+    {(x : S \capt C) \in \G \andalso \mathsf{pure}(S) \andalso \usable{\G}{\set{x^{\RO}}}}
+    {\htyp{\emp}{\G}{x}{S \capt \emp}}
+
+  \infrule[\ruledef{T-Box}]
+    {\htyp{\emp}{\G}{x}{T}}
+    {\htyp{\emp}{\G}{\TBOX(x)}{(\BOX T) \capt \emp}}
+
+  \infrule[\ruledef{T-Unbox}]
+    {\htyp{\emp}{\G}{x}{(\BOX T) \capt C_{\mathsf{box}}} \andalso
+     \usable{\G}{\accapply{C_{\mathsf{box}}}{\RO} \cup \cs{T}}}
+    {\htyp{\accapply{C_{\mathsf{box}}}{\RO} \cup \cs{T}}{\G}{\UNBOX(x)}{T}}
+
+  \infrule[\ruledef{T-LinPair}]
+    {\conscap{\G}{C_1} \andalso \conscap{\G}{C_2} \andalso \disjcap{\G}{C_1}{C_2} \andalso
+     \usable{\G}{C_1 \cup C_2 \cup \accapply{C_1}{\DROP} \cup \accapply{C_2}{\DROP}} \\
+     \htyp{\emp}{\G}{x}{T_1[c := C_1]} \andalso \htyp{\emp}{\G}{y}{T_2[c := C_2]}}
+    {\htyp{C_1 \cup C_2 \cup \accapply{C_1}{\DROP} \cup \accapply{C_2}{\DROP}}{\G}{\LINPAIR{x}{y}}{\EXCAP{d} (\LINPROD{c}{T_1}{T_2}) \capt \set{d^{\EPS}}}}
+
+  \infrule[\ruledef{T-Alloc}]
+    {\htyp{\emp}{\G}{x}{\TNAT}}
+    {\htyp{\emp}{\G}{\ALLOCOP(x)}{\EXCAP{c} \TCELL \capt \set{c^{\EPS}}}}
+
+  \infrule[\ruledef{T-Drop}]
+    {(x : \TCELL \capt C) \in \G \andalso \conscap{\G}{C} \andalso
+     \usable{\G}{\set{x^{\EPS}} \cup C \cup \accapply{C}{\DROP}}}
+    {\htyp{\set{x^{\EPS}} \cup C \cup \accapply{C}{\DROP}}{\G}{\DROPOP(x)}{\TUNIT}}
+
+  \infrule[\ruledef{T-Abs}]
+    {\mathsf{acc}(C) \andalso \usable{\G}{C} \andalso
+     (\forall c \notin \kappa.\; \text{demoted in }\G_{\kappa}) \andalso
+     (\forall c \in \kappa.\; \subc{\G}{\set{c^{\EPS}}}{C}) \\
+     \htyp{C \cup \set{x^{\EPS}}}{\G_{\kappa},\, x : T_1}{e}{E_2}}
+    {\htyp{\emp}{\G}{\lambda(x : T_1).\,e}{((x : T_1) \to E_2) \capt C}}
+
+  \infrule[\ruledef{T-App}]
+    {\htyp{\emp}{\G}{f}{((y : T_1) \to E_2) \capt \set{f^{\EPS}}} \andalso
+     (x : T_x) \in \G \\
+     \subs{\G}{\refinecs{T_x}{\set{x^{\EPS}}}}{T_1} \andalso
+     \usable{\G}{\set{f^{\EPS}, x^{\EPS}}}}
+    {\htyp{\set{f^{\EPS}, x^{\EPS}}}{\G}{f\;x}{E_2[y := x]}}
+
+  \infrule[\ruledef{T-Unpack}]
+    {\htyp{U_1}{\G}{e_1}{\EXCAP{c} T} \andalso
+     \seqcomp{\G}{U_1}{\mu}{U_2} \andalso \usable{\demote{\G}{\mu}}{U_2} \\
+     \htyp{U_2 \cup \set{c^{\EPS}, c^{\DROP}}}{(\demote{\G}{\mu}),\, c :^{\CONSUMABLE} \TTOP,\, x : T}{e_2}{E} \andalso
+     c, x \notin \mathsf{fv}(E)}
+    {\htyp{U_1 \cup U_2}{\G}{\UNPACK \PAIR{c}{x} = e_1 \IN e_2}{E}}
+
+  \infrule[\ruledef{T-Case-Struct}]
+    {\mathsf{struct}(p) \andalso \htyp{\emp}{\G}{z}{T_z} \andalso
+     \G;\,\G;\,\emp \vdash p \triangleleft T_z \leadsto \Delta_{\mathsf{out}};\,L_{\mathsf{out}} \mid U_{\mathsf{yes}},\,U_{\mathsf{no}},\,\mu \\
+     \seqcomp{\G}{U_{\mathsf{yes}}}{\mu}{U_{\mathsf{body}}} \andalso
+     \usable{\demote{\G}{\mu}}{U_{\mathsf{body}}} \andalso
+     \htyp{U_{\mathsf{body}} \cup L_{\mathsf{out}}}{\Delta_{\mathsf{out}}}{e}{E} \andalso
+     \mathsf{fv}(E) \subseteq \mathsf{dom}(\G) \\
+     \mathsf{acc}(U_{\mathsf{no}}) \andalso \usable{\G}{U_{\mathsf{fall}}} \andalso
+     \htyp{U_{\mathsf{fall}}}{\G}{u}{E}}
+    {\htyp{U_{\mathsf{yes}} \cup U_{\mathsf{body}} \cup U_{\mathsf{no}} \cup U_{\mathsf{fall}}}{\G}{\CASE z \OF p \Rightarrow e \ELSE u}{E}}
+
+  \infrule[\ruledef{T-Case-Gen}]
+    {\htyp{\emp}{\G}{z}{T_z} \andalso
+     \G;\,\G;\,\emp \vdash p \triangleleft T_z \leadsto \Delta_{\mathsf{out}};\,L_{\mathsf{out}} \mid U_{\mathsf{yes}},\,U_{\mathsf{no}},\,\mu_p \\
+     \seqcomp{\G}{U_{\mathsf{yes}}}{\mu_p}{U_{g}} \andalso
+     \usable{\demote{\G}{\mu_p}}{U_{g}} \andalso
+     \htyp{U_{g} \cup L_{\mathsf{out}}}{\Delta_{\mathsf{out}}}{g}{\TBOOL} \\
+     \seqcomp{\Delta_{\mathsf{out}}}{U_{g} \cup L_{\mathsf{out}}}{\mu_{g,\mathsf{loc}}}{U_{\mathsf{body}} \cup L_{\mathsf{body}}} \andalso
+     \subc{\Delta_{\mathsf{out}}}{L_{\mathsf{body}}}{L_{\mathsf{out}}} \andalso
+     \mu_g = \mu_{g,\mathsf{loc}}|_{\G} \\
+     \usable{\demote{\demote{\G}{\mu_p}}{\mu_g}}{U_{\mathsf{body}}} \andalso
+     \htyp{U_{\mathsf{body}} \cup L_{\mathsf{body}}}{\demote{\Delta_{\mathsf{out}}}{\mu_{g,\mathsf{loc}}}}{e}{E} \andalso
+     \mathsf{fv}(E) \subseteq \mathsf{dom}(\G) \\
+     \seqcomp{\G}{U_{\mathsf{yes}} \cup U_{\mathsf{no}} \cup U_{g}}{\mu_p \cup \mu_g}{U_{\mathsf{fall}}} \andalso
+     \usable{\demote{\G}{(\mu_p \cup \mu_g)}}{U_{\mathsf{fall}}} \andalso
+     \htyp{U_{\mathsf{fall}}}{\demote{\G}{(\mu_p \cup \mu_g)}}{u}{E}}
+    {\htyp{U_{\mathsf{yes}} \cup U_{\mathsf{no}} \cup U_{g} \cup U_{\mathsf{body}} \cup U_{\mathsf{fall}}}{\G}{\CASEG z \OF p \;\IFG g \Rightarrow e \ELSE u}{E}}
+\end{mathpar}
+\caption{Selected expression typing rules of \capypat ($\G_{\kappa} \triangleq \demote{\G}{\set{c \mid c \notin \kappa}}$ demotes separate roots not retained by the closure's capture set $C$; consuming abstractions, type/capture polymorphism, $\LET$, $\PACK{C}{x}$, conditionals, and subsumption follow the same discipline).}
+\Description{Inference rules for expression typing and guardless structural versus general guarded match rows.}
+\label{fig:typing-exp}
+\end{figure}

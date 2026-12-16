@@ -1,0 +1,41 @@
+\begin{figure}[!tp]
+\rulefigsetup
+
+\judgheader{Semantic Authorities and Store Step-Effect Contract}{A \in \mathsf{CapAuth} \quad \mathcal{U} \in \mathsf{UseAuth} \quad \stepeff{\mathcal{U}}{\sigma}{\tau}{\sigma'}}
+\begin{align*}
+  & A = (R_A, W_A)\;(W_A \subseteq R_A \subseteq \mathsf{Loc}), \qquad
+    \mathcal{U} = (R_{\mathcal{U}}, W_{\mathcal{U}}, D_{\mathcal{U}})\;(D_{\mathcal{U}} \subseteq W_{\mathcal{U}} \subseteq R_{\mathcal{U}}) \\
+  & \mathsf{full}(A) \iff R_A \subseteq W_A, \qquad
+    A_1 \perp A_2 \iff R_{A_1} \cap R_{A_2} = \emp, \qquad
+    \mathsf{live}(\mathcal{U}, \sigma) \iff \forall \ell \in R_{\mathcal{U}}.\; \exists n.\; \sigma[\ell] = \LIVE{n} \\[2pt]
+  & \stepeff{\mathcal{U}}{\sigma}{\tau}{\sigma'} \iff |\sigma| \le |\sigma'|
+    \;\land\; (\forall \ell < |\sigma|.\; \mathsf{ev}(\ell) \in \tau \implies \ell \in R_{\mathcal{U}}) \\
+  & \quad \land\; (\forall \ell < |\sigma|.\; \mathsf{write}(\ell) \in \tau \implies \ell \in W_{\mathcal{U}})
+    \;\land\; (\forall \ell < |\sigma|.\; \mathsf{drop}(\ell) \in \tau \implies \ell \in D_{\mathcal{U}}) \\
+  & \quad \land\; (\forall \ell < |\sigma|, n.\; \sigma[\ell] = \LIVE{n} \land \ell \notin W_{\mathcal{U}} \cup D_{\mathcal{U}} \implies \sigma'[\ell] = \LIVE{n}) \\
+  & \quad \land\; (\forall \ell < |\sigma|, n.\; \sigma[\ell] = \LIVE{n} \land \ell \notin D_{\mathcal{U}} \implies \exists n'.\; \sigma'[\ell] = \LIVE{n'})
+\end{align*}
+
+\judgheader{Shape, Capturing-Type, Existential, and Expression Logical Relations}{\sdenot{\gamma}{S}{A}{v} \quad \tdenot{\gamma}{T}{A}{v} \quad \semtyp{U}{\G}{e}{E}}
+\begin{align*}
+  \sdenot{\gamma}{\TCELL}{A}{v} &\iff \exists \ell \in W_A.\; v = \ell, \qquad\quad
+  \sdenot{\gamma}{\TREADER}{A}{v} \iff \exists \ell \in R_A.\; v = \ell \\
+  \sdenot{\gamma}{\BOX T}{A}{v} &\iff \exists u, A_u.\; v = \TBOX(u) \land \tdenot{\gamma}{T}{A_u}{u} \\
+  \sdenot{\gamma}{T_1 \times T_2}{A}{v} &\iff \exists v_1, v_2, A_1 \le A, A_2 \le A.\; v = \PAIR{v_1}{v_2} \land \tdenot{\gamma}{T_1}{A_1}{v_1} \land \tdenot{\gamma}{T_2}{A_2}{v_2} \\
+  \sdenot{\gamma}{\LINPROD{c}{T_1}{T_2}}{A}{v} &\iff \exists v_1, v_2, A_1 \perp A_2, B_1, B_2.\; v = \LINPAIR{v_1}{v_2} \land \mathsf{full}(A_1) \land \mathsf{full}(A_2) \\
+  &\quad \land\; (A_1 \cup A_2) \le A \land \tdenot{\gamma, c \mapsto A_1}{T_1}{B_1}{v_1} \land \tdenot{\gamma, c \mapsto A_2}{T_2}{B_2}{v_2} \\
+  \sdenot{\gamma}{\TAGGED{\kappa}{S}}{A}{v} &\iff \mathsf{hasTag}(v, \kappa) \land \sdenot{\gamma}{S}{A}{v} \\
+  \sdenot{\gamma}{(x : T_1) \to E_2}{A}{v} &\iff \exists \rho_f, e_f, A_0 \le A.\; v = \langle \rho_f, \lambda x.\,e_f \rangle \land \forall \sigma, v_1, A_1.\; \tdenot{\gamma}{T_1}{A_1}{v_1} \land \mathsf{live}((A_0 \cup A_1)^{\EPS}, \sigma) \\
+  &\quad \implies\; \exists v_2, \sigma', \tau.\; \evalexp{\sigma}{\rho_f, x \mapsto v_1}{e_f}{\sigma'}{\tau}{v_2} \\
+  &\qquad \land\; \stepeff{(A_0 \cup A_1)^{\EPS}}{\sigma}{\tau}{\sigma'} \land \exidenot{\gamma, x \mapsto (v_1, A_1)}{E_2}{\sigma}{(A_0 \cup A_1)^{\EPS}}{\sigma'}{v_2} \\
+  \tdenot{\gamma}{S \capt C}{A}{v} &\iff A \le \cdenot{\gamma}{C}\!|_{\mathsf{cap}} \land \sdenot{\gamma}{S}{A}{v} \\[2pt]
+  \exidenot{\gamma}{T}{\sigma_0}{\mathcal{U}}{\sigma_1}{v} &\iff \exists A.\; \tdenot{\gamma}{T}{A}{v} \\
+  \exidenot{\gamma}{\EXCAP{c} T}{\sigma_0}{\mathcal{U}}{\sigma_1}{v} &\iff \exists A_c, A_v.\; \mathsf{full}(A_c) \land \mathsf{live}(A_c^{\EPS}, \sigma_1) \\
+  &\quad \land\; (\forall \ell < |\sigma_0|.\; \ell \in R_{A_c} \implies \ell \in D_{\mathcal{U}}) \land \tdenot{\gamma, c \mapsto A_c}{T}{A_v}{v} \\[2pt]
+  \semtyp{U}{\G}{e}{E} &\iff \forall \gamma, \sigma.\; \envdenot{\G}{\gamma} \land \mathsf{SepDom}(\G, \gamma, \sigma) \land \mathsf{live}(\cdenot{\gamma}{U}, \sigma) \implies \\
+  &\quad \exists v, \sigma', \tau.\; \evalexp{\sigma}{\gamma|_{\mathsf{val}}}{e}{\sigma'}{\tau}{v} \land \stepeff{\cdenot{\gamma}{U}}{\sigma}{\tau}{\sigma'} \land \exidenot{\gamma}{E}{\sigma}{\cdenot{\gamma}{U}}{\sigma'}{v}
+\end{align*}
+\caption{Selected definitions of the Kripke logical relation for \capypat over concrete mutable stores ($\mathsf{ev}(\ell) \in \set{\mathsf{read}(\ell), \mathsf{write}(\ell), \mathsf{drop}(\ell)}$; $\mathsf{SepDom}(\G, \gamma, \sigma)$ asserts that every active separate root in $\G$ lies in $[0, |\sigma|)$).}
+\Description{Mathematical definitions of CapAuth, UseAuth, StepEff, and the structural Kripke logical relation over shapes, capturing types, existential types, and open expressions.}
+\label{fig:logical-relation}
+\end{figure}

@@ -1,0 +1,159 @@
+\section{Pattern Matching Before Lowering: Key Phenomena and Pitfalls}
+\label{sec:overview}
+
+We begin with concrete Scala~3 examples illustrating the design constraints faced when capture and
+separation checking run directly on surface patterns after \texttt{PostTyper}.
+Every example in this section is mechanized as a positive theorem or negative counterexample in the
+accompanying Lean~4 development (\Cref{sec:scala}).
+
+\subsection{Boxed Generic Containers vs.\ Direct and Mixed Case Classes}
+\label{sec:overview-storage}
+
+In Scala~3 with capture checking~\cite{whatisinthebox}, type parameters range over pure shapes.
+When a generic class such as \smallcode{Tuple2[+A, +B]} or \smallcode{Option[+A]} is instantiated
+with capturing types, the compiler's \smallcode{Setup} phase boxes each capturing type argument into
+$\BOX T$.
+Consequently, the pair value itself has an empty top-level capture set, whereas a monomorphic case
+class retains its fields' captures directly and a partially parameterized case class mixes both:
+\begin{code}
+case class Raw(a: () => Unit, b: () => Unit)
+case class Node[+X](file: Cell^, elem: X)
+
+def storage(c1: Cell^, c2: Cell^)(x: () ->{c1} Unit, y: () ->{c2} Unit) =
+  val pair = (x, y)                     // Tuple2[box (() ->{c1} Unit), box (() ->{c2} Unit)]^{}
+  val raw  = Raw(x, y)                  // Raw^{c1, c2}
+  val node = Node(c1, y)                // Node[box (() ->{c2} Unit)]^{c1}
+
+  val neither = () => pair match { case (_, _) => 0 }     // () ->{} Int
+  val first   = () => pair match { case (a, _) => a }     // () ->{c1} () ->{c1} Unit
+  val both    = () => pair match { case (a, b) => a }     // () ->{c1, c2} () ->{c1} Unit
+  val rawProj = () => raw  match { case Raw(a, _) => a }  // () ->{c1} () ->{c1} Unit
+\end{code}
+Inspecting \smallcode{pair} with \smallcode{case (\_, \_)} performs only a tag check on the outer
+pure tuple, so \smallcode{neither} is pure (\smallcode{() ->\{\} Int}).
+In \smallcode{first}, binding \smallcode{a} unboxes the first component---charging \smallcode{\{c1\}}
+to the enclosing closure---while the wildcard \smallcode{\_} leaves the second box unopened.
+By contrast, \smallcode{both} binds \smallcode{b} as well; even though \smallcode{b} is not returned,
+unboxing \smallcode{b} at the binder site charges \smallcode{\{c2\}} to the match body.
+
+Selective unboxing also has a concrete operational consequence under explicit deallocation.
+Suppose \smallcode{pair} holds two boxed mutable cells $\PAIR{\TBOX(x_1)}{\TBOX(x_2)}$ backed by
+distinct consumable capabilities $c_1, c_2$, and the program executes $\DROPOP(x_1)$ before matching
+\smallcode{pair} against \smallcode{case (\_, b) => read(b)}.
+Because \smallcode{pair}'s outer capture set is $\emp$ and the wildcard never opens $\TBOX(x_1)$,
+only $c_2$ must be live when evaluating the match; deallocating $x_1$ beforehand is completely safe.
+Conversely, in \smallcode{Node(c1, y)}, the direct field \smallcode{file} contributes $c_1$ to the
+record's outer capture set whereas \smallcode{elem} is boxed, so dropping $c_2$ leaves
+\smallcode{case Node(f, \_) => read(f)} well-typed and safe.
+
+\subsection{Tag Narrowing, Cons-Tuple Spines, and Scope Avoidance}
+\label{sec:overview-bugs}
+
+Pre-lowering pattern rules must refine scrutinee types across runtime tag checks without losing
+nested capture information, and must prevent pattern-local capabilities from escaping.
+
+\paragraph{Preserving nested boxes across runtime tag tests (\#27610)}
+Consider matching an \smallcode{Option} whose element is an impure closure or mutable cell:
+\begin{code}
+def narrow(c: Cell^)(opt: Option[() ->{c} Unit]): () -> Unit =
+  opt match
+    case s: Some[() -> Unit @unchecked] => s.value   // rejected: inner box must be preserved
+    case None => () => ()
+\end{code}
+After box adaptation, \smallcode{opt} has type \smallcode{Option[box (() ->\{c\} Unit)]}.
+An early version of the post-\texttt{PostTyper} pattern checker narrowed \smallcode{opt} against the
+runtime class tag \smallcode{Some} by reconstructing the narrowed type from the pattern's erased class
+type, inadvertently dropping the nested $\BOX$ wrapper and typing the payload as pure
+\smallcode{() -> Unit}.
+Calling the returned closure then mutated \smallcode{c} under an empty capture set $\emp$, violating
+capture prediction and read-only frame immutability.
+In \capypat, runtime tag refinement $\tagref{S}{\kappa}{S'}$ (\Cref{fig:subtyping-sep}) refines only
+the outer constructor tag---e.g., $\tagref{T_1 + T_2}{\formalword{inr}}{\TAGGED{\formalword{inr}}{(T_1 + T_2)}}$---preserving
+$T_1$ and $T_2$ (including any nested $\BOX$ types) verbatim.
+
+\paragraph{Right-nested cons-tuple spines (\smallcode{*:})\@}
+Scala~3's arbitrary-arity tuple patterns \smallcode{case a *: b *: EmptyTuple =>} desugar into
+right-nested binary generic pairs $(X_1 \capt \emp \times (X_2 \capt \emp \times \TUNIT) \capt \emp) \capt \emp$
+with $X_i = \BOX T_i$.
+Extracting the second element via \smallcode{case \_ *: b *: \_ =>} traverses two outer pure product
+layers and opens only $X_2$, charging $\cs{T_2}$ while leaving $X_1$ unopened.
+
+\paragraph{Alternative binders and existential match-return avoidance (\#27611)}
+In an alternative pattern \smallcode{case Left(a) | Right(a) =>}, the two arms may bind \smallcode{a}
+at distinct capture sets (say, $\TCELL \capt \set{c_1}$ and $\TCELL \capt \set{c_2}$).
+Joining the arms widens \smallcode{a} to their common supertype $\TCELL \capt \set{c_1, c_2}$ and
+retains only capability authorities valid along both branches.
+Similarly, if a match arm allocates a fresh resource (or unpacks a branch-local capability $d$) and
+returns it, $d$ is not in scope outside the match; typing the match result as the existential
+package $\EXCAP{d} \TCELL \capt \set{d^{\EPS}}$ avoids leaking out-of-scope binders while preserving
+full linear ownership for the caller.
+
+\subsection{Linear Case Classes: Structural Rollback vs.\ Guarded Persistence}
+\label{sec:overview-linear}
+
+In separation checking~\cite{classifying-capabilities,capybara-draft}, a case class with a
+\smallcode{consume} field acts as a linear container whose ownership is transferred to its fields
+upon deconstruction:
+
+\noindent\begin{minipage}{\linewidth}
+\begin{code}
+case class Wrap(consume val cell: Cell^, flag: Boolean)
+
+def okFallthrough(consume w: Wrap^): Unit =
+  w match
+    case Wrap(x, true) => x.set(0)      // misses silently when flag == false
+    case Wrap(y, _)    => y.set(1)      // ok: ownership of w rolled back on structural miss
+
+def badGuarded(consume w: Wrap^, p: Cell^ -> Boolean): Unit =
+  w match
+    case Wrap(x, _) if { drop(x); false } => ()
+    case Wrap(y, _) => y.set(1)         // error: w was already consumed before guard failed
+\end{code}
+\end{minipage}
+
+\noindent In \smallcode{okFallthrough} (\#27644), matching \smallcode{Wrap(x, true)} tests the constructor and
+boolean literal without running any user code.
+When \smallcode{w.flag} is \smallcode{false}, no alias to \smallcode{x} can have escaped and no cell
+can have been mutated or dropped, so the second row \smallcode{Wrap(y, \_)} safely consumes \smallcode{w}.
+By contrast, in \smallcode{badGuarded}, the pattern matches and hands ownership of the cell to
+\smallcode{x}; the guard then drops \smallcode{x} and returns \smallcode{false}.
+Allowing the second row to access \smallcode{w} again causes a runtime use-after-drop fault.
+
+The same hazard arises if custom \smallcode{unapply} extractors are allowed to take
+\smallcode{consume} arguments: an extractor \smallcode{def unapply(consume w: Wrap\textasciicircum): Option[Cell\textasciicircum]}
+could drop \smallcode{w.cell} and return \smallcode{None}, causing fallthrough into a subsequent
+row to access a dead cell.
+Scala~3 therefore forbids \smallcode{@consume} on custom \smallcode{unapply} parameters
+(\smallcode{Setup.checkProperConsume}), restricting extractors to borrowing arrow types.
+
+\subsection{Stable-Identifier Equality vs.\ Overloaded \texttt{==} Aliasing}
+\label{sec:overview-eq}
+
+A subtle variation of the fallthrough problem appeared in stable-identifier patterns
+\smallcode{case `target` =>} (commit \smallcode{9043d34217}):
+\begin{code}
+class Sink(var saved: Cell^) extends Cell:
+  update def ==(consume other: Cell^): Boolean =
+    saved = other; false
+
+def two(x: Cell^, y: Cell^): Int = { x.set(1); y.set(2); x.value }
+
+def choose(target: Sink^, consume field: Cell^): Int =
+  field match
+    case `target` => 0
+    case other    => two(target.saved, other) // error if `==` is overloaded
+\end{code}
+In Scala, \smallcode{case `target` =>} compares \smallcode{target == field}.
+For primitive values and standard reference equality, comparison is a read-only check ($\RO$) that
+neither mutates state nor retains its argument; on mismatch, \smallcode{target} and \smallcode{field}
+remain separated.
+However, when \smallcode{==} resolves to a user-defined method such as \smallcode{Sink.==}, calling
+\smallcode{target == field} consumes \smallcode{field}, stashes it inside \smallcode{target.saved},
+and returns \smallcode{false}.
+On fallthrough to \smallcode{case other =>}, \smallcode{target.saved} and \smallcode{other} alias the
+same mutable cell, so \smallcode{two(target.saved, other)} returns \smallcode{2} instead of
+\smallcode{1}, breaking mutable separation.
+Accordingly, \capypat restricts primitive pattern equality $\STABLE{y}$ to side-effect-free
+primitive/location equality with a pure $\RO$ footprint (\ruleref{Pat-Stable}), while user-defined
+overloaded \smallcode{==} desugars to a guarded row \smallcode{case other if target == other =>}
+checked by \ruleref{T-Case-Gen}.

@@ -1,0 +1,210 @@
+\section{Semantic Model and Metatheory}
+\label{sec:metatheory}
+
+We establish soundness of \capypat using a Kripke-style semantic logical
+relation~\cite{DBLP:journals/jacm/TimanyKDB24,whatisinthebox,classifying-capabilities} over concrete
+mutable stores (\Cref{fig:logical-relation}).
+Because the store $\sigma$ has finite integer cells and no higher-order mutable references stored in
+heap cells, the type interpretation $\mathcal{V}\llbracket \cdot \rrbracket$ is defined by direct
+structural recursion on types without step-indexing, while still proving termination and full
+temporal memory safety (no use-after-drop or double-drop) over mutable state.
+
+\subsection{Semantic Authorities and Store Step Effects}
+\label{sec:meta-auth}
+
+\paragraph{Value and computation authorities}
+A value-level capability authority $A = (R_A, W_A) \in \mathsf{CapAuth}$ consists of a readable
+location predicate $R_A \subseteq \mathsf{Loc}$ and a writable location predicate
+$W_A \subseteq R_A$.
+Separating $W_A$ from $R_A$ gives read-only views genuine semantic teeth: applying $\RO$ clears write
+permission, $A^{\RO} = (R_A, \emp)$, whereas a full-ownership linear witness satisfies
+$\mathsf{full}(A)$ ($R_A \subseteq W_A$).
+
+A computation-level use authority $\mathcal{U} = (R_{\mathcal{U}}, W_{\mathcal{U}}, D_{\mathcal{U}}) \in \mathsf{UseAuth}$
+adds a droppable location predicate $D_{\mathcal{U}} \subseteq W_{\mathcal{U}} \subseteq R_{\mathcal{U}}$.
+Lifting a value authority $A$ along an access mode $a$ sets
+$A^{\RO} = (R_A, \emp, \emp)$, $A^{\EPS} = (R_A, W_A, \emp)$, and $A^{\DROP} = (R_A, W_A, W_A)$;
+applying an access mode $a$ to an existing use authority $\mathcal{U}$ sets
+$\accapply{\mathcal{U}}{\EPS} = \mathcal{U}$,
+$\accapply{\mathcal{U}}{\RO} = (R_{\mathcal{U}}, D_{\mathcal{U}}, D_{\mathcal{U}})$, and
+$\accapply{\mathcal{U}}{\DROP} = (R_{\mathcal{U}}, W_{\mathcal{U}}, W_{\mathcal{U}})$.
+Given a semantic environment $\gamma$ mapping term variables $x$ to pairs $(v, A_x)$, shape variables
+$X$ to authority-monotonic value predicates $P \in \mathsf{PreDenot}$, and capture variables $c$ to
+authorities $A_c$, syntactic capture evaluation $\cdenot{\gamma}{C} \in \mathsf{UseAuth}$ commutes
+with access composition:
+
+\begin{lemma}[Access-Monoid Homomorphism / \leanid{CaptureSet.denot\_applyAccess}]
+\label{lem:access-hom}
+For every semantic environment $\gamma$, access mode $a \in \set{\RO, \EPS, \DROP}$, and capture set
+$C$, $\cdenot{\gamma}{\accapply{C}{a}} = \accapply{\cdenot{\gamma}{C}}{a}$.
+\end{lemma}
+
+\paragraph{Store step-effect contract}
+The relation $\stepeff{\mathcal{U}}{\sigma}{\tau}{\sigma'}$ (\Cref{fig:logical-relation}) relates an
+initial store $\sigma$, event trace $\tau$, and final store $\sigma'$ under computation budget
+$\mathcal{U}$:
+\begin{enumerate}[leftmargin=1.8em,itemsep=2pt,topsep=3pt]
+  \item \emph{Monotonic domain:} $|\sigma| \le |\sigma'|$, since $\DROPOP$ overwrites cells in place
+    with $\DEAD$ and $\ALLOCOP$ appends at $|\sigma|$.
+  \item \emph{External trace bounds:} For every pre-existing location $\ell < |\sigma|$, any access
+    event in $\tau$ requires $\ell \in R_{\mathcal{U}}$, any $\mathsf{write}(\ell) \in \tau$ requires
+    $\ell \in W_{\mathcal{U}}$, and any $\mathsf{drop}(\ell) \in \tau$ requires
+    $\ell \in D_{\mathcal{U}}$.
+  \item \emph{Value and liveness framing:} Every pre-existing live cell $\sigma[\ell] = \LIVE{n}$
+    outside $W_{\mathcal{U}} \cup D_{\mathcal{U}}$ retains its exact contents
+    $\sigma'[\ell] = \LIVE{n}$, and every live cell outside $D_{\mathcal{U}}$ remains live
+    ($\exists n'.\,\sigma'[\ell] = \LIVE{n'}$).
+\end{enumerate}
+Bounding only pre-existing locations $\ell < |\sigma|$ allows a computation with empty outer budget
+$\emp$ to allocate a fresh cell $\ell \ge |\sigma|$, mutate it locally, and even deallocate it
+before returning, without polluting its external effect signature (\leanid{StepEffect.seq}).
+
+\subsection{Kripke Logical Relation over Concrete Stores}
+\label{sec:meta-lr}
+
+\Cref{fig:logical-relation} summarizes the value, existential, and expression interpretations
+(\leanid{Ty.denot} in module \leanid{Denotation.lean}):
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item A mutable $\TCELL$ value at witness $A$ is a heap address $\ell \in W_A$, whereas a
+    $\TREADER$ requires only $\ell \in R_A$.
+  \item A boxed value $\TBOX(u)$ inhabits $\BOX T$ at \emph{any} outer witness $A$ (including $\emp$)
+    provided $\tdenot{\gamma}{T}{A_u}{u}$ holds for some hidden inner witness $A_u$.
+    Consequently, $\BOX T$ is semantically pure until unboxed.
+  \item Standard products $T_1 \times T_2$ bound both component witnesses by the outer witness
+    ($A_1 \le A, A_2 \le A$).
+    Linear products $\LINPROD{c}{T_1}{T_2}$ additionally require disjoint full-ownership root
+    witnesses $A_1 \perp A_2$ with $(A_1 \cup A_2) \le A$ such that $v_i$ inhabits $T_i$ under
+    $\gamma, c \mapsto A_i$.
+  \item Existential packages $\exidenot{\gamma}{\EXCAP{c} T}{\sigma_0}{\mathcal{U}}{\sigma_1}{v}$
+    require a full-ownership witness $A_c$ that is live in the final store $\sigma_1$ and whose
+    pre-existing locations ($\ell < |\sigma_0|$) are accounted for in $D_{\mathcal{U}}$.
+    Freshly allocated cells ($\ell \ge |\sigma_0|$) satisfy the pre-existing condition vacuously,
+    while repackaged existing linear roots (\ruleref{T-LinPair}, $\PACK{C}{x}$) satisfy it via their
+    $\DROP$ transfer budget.
+\end{itemize}
+
+Two technical invariants in the mechanization deserve brief mention:
+\begin{enumerate}[leftmargin=1.8em,itemsep=2pt,topsep=3pt]
+  \item \emph{Closure uncaptured-root demotion and $\mathsf{SepDom}$:} When a closure created in
+    store $\sigma_0$ is invoked in a later store $\sigma_{\mathsf{call}}$, separate roots from the
+    defining context must be disjoint from freshly allocated arguments passed at the call site.
+    Because \ruleref{T-Abs} demotes every separate root not subcaptured by $C$, any surviving
+    separate root $c$ inside the closure body satisfies $R_{\gamma(c)} \subseteq R_{\cdenot{\gamma}{C}}$.
+    Since $\mathsf{live}(\mathcal{U}_{\mathsf{call}}, \sigma_{\mathsf{call}})$ implies that every
+    location in $\cdenot{\gamma}{C}$ is live in $\sigma_{\mathsf{call}}$ (hence $< |\sigma_{\mathsf{call}}|$),
+    $\mathsf{SepDom}$ holds automatically at every future call store (\leanid{closure\_sepRootsInDom}).
+  \item \emph{Authority-only variable substitution for path-dependent extractors:} When
+    \ruleref{Pat-View-Dep} checks a path-dependent extractor $\VIEWPAT{f}{p}$ against scrutinee $v$,
+    $f$'s body is evaluated at the runtime value $v$ (which may be a tag-refined subvalue sharing
+    authority with outer variable $z$, rather than syntactically equal to $\rho_0(z)$), while $p$ is
+    checked at $T_{\mathsf{ok}}[x := z]$.
+    Because type denotations depend only on a term variable's capability witness $\gamma(x).2$ and
+    never on its runtime value $\gamma(x).1$, our semantic substitution relation
+    (\leanid{SemSubst}) equates only capability witnesses, yielding a direct substitution lemma
+    \leanid{SemSubst.openVar\_val} for path-dependent extractors.
+\end{enumerate}
+
+\subsection{Soundness of Static Judgments and Two-Exit Patterns}
+\label{sec:meta-pat}
+
+Static subcapturing, kinding, disjointness, separation, sequential composition, tag refinement,
+subtyping, and context joins all map cleanly to their semantic counterparts
+(module \leanid{Judgments.lean}).
+In particular, $\sepchk{\G}{C_1}{C_2}$ guarantees universal write/read and drop/read
+non-interference across all environments realizing $\G$:
+
+\begin{theorem}[Universal Non-Interference of Separation / \leanid{SepCheck.sound}]
+\label{thm:sep-sound}
+If $\sepchk{\G}{C_1}{C_2}$ and $\envdenot{\G}{\gamma}$, then for every location $\ell \in \mathsf{Loc}$,
+none of the following can hold simultaneously:
+(i) $\ell \in W_{\cdenot{\gamma}{C_1}}$ and $\ell \in R_{\cdenot{\gamma}{C_2}}$;
+(ii) $\ell \in R_{\cdenot{\gamma}{C_1}}$ and $\ell \in W_{\cdenot{\gamma}{C_2}}$;
+(iii) $\ell \in D_{\cdenot{\gamma}{C_1}}$ and $\ell \in R_{\cdenot{\gamma}{C_2}}$; or
+(iv) $\ell \in R_{\cdenot{\gamma}{C_1}}$ and $\ell \in D_{\cdenot{\gamma}{C_2}}$.
+\end{theorem}
+
+For pattern evaluation, because custom extractors $\VIEWPAT{f}{p}$ are restricted to non-consuming
+arrow types (whose call budget $\mathcal{U}_{\mathsf{call}} = (A_0 \cup A_1)^{\EPS}$ has
+$D_{\mathcal{U}_{\mathsf{call}}} = \emp$), no pre-existing live cell is ever deallocated during
+pattern matching itself.
+We capture this invariant via $\preslive{\sigma}{\sigma'}$, asserting $|\sigma| \le |\sigma'|$ and
+$\forall \ell, n.\,\sigma[\ell] = \LIVE{n} \implies \exists n'.\,\sigma'[\ell] = \LIVE{n'}$:
+
+\begin{theorem}[Two-Exit Pattern Soundness / \leanid{ChecksPat.sound}]
+\label{thm:pat-sound}
+Suppose $\G_0;\,\Delta_1;\,L_1 \vdash p \triangleleft T \leadsto \Delta_2;\,L_2 \mid U_{\mathsf{yes}},\,U_{\mathsf{no}},\,\mu$.
+For all $\gamma_0, \gamma_1$ extending $\gamma_0$, store $\sigma$, and value $v$ with witness $A_v$
+such that $\envdenot{\G_0}{\gamma_0}$, $\envdenot{\Delta_1}{\gamma_1}$,
+$\mathsf{SepDom}(\G_0, \gamma_0, \sigma)$, $\mathsf{SepDom}(\Delta_1, \gamma_1, \sigma)$,
+$\tdenot{\gamma_1}{T}{A_v}{v}$, $\mathsf{live}(\cdenot{\gamma_1}{L_1}, \sigma)$,
+$\mathsf{live}(\cdenot{\gamma_0}{U_{\mathsf{yes}}}, \sigma)$, and
+$(\neg\mathsf{struct}(p) \implies \mathsf{live}(\cdenot{\gamma_0}{U_{\mathsf{no}}}, \sigma))$,
+pattern evaluation terminates without $\ERR$ in one of two valid outcomes:
+\begin{enumerate}[leftmargin=1.8em,itemsep=2pt,topsep=3pt]
+  \item \textbf{Match:} $\evalpat{\sigma}{\gamma_0|_{\mathsf{val}};\,\gamma_1|_{\mathsf{val}}}{v}{p}{\HIT{\gamma_2|_{\mathsf{val}}}{\sigma'}{\tau}}$
+    for some $\gamma_2$ extending $\gamma_1$ with $\envdenot{\Delta_2}{\gamma_2}$,
+    $\mathsf{SepDom}(\Delta_2, \gamma_2, \sigma')$, $\preslive{\sigma}{\sigma'}$,
+    $\stepeff{\cdenot{\gamma_0}{U_{\mathsf{yes}}} \cup \cdenot{\gamma_1}{L_1}}{\sigma}{\tau}{\sigma'}$,
+    and $\cdenot{\gamma_2}{L_2} \le \cdenot{\gamma_1}{L_1} \cup \cdenot{\gamma_0}{U_{\mathsf{yes}}}$.
+  \item \textbf{Mismatch:} $\evalpat{\sigma}{\gamma_0|_{\mathsf{val}};\,\gamma_1|_{\mathsf{val}}}{v}{p}{\MISS{\sigma'}{\tau}}$
+    with $\preslive{\sigma}{\sigma'}$ and
+    $\stepeff{\cdenot{\gamma_0}{U_{\mathsf{no}}} \cup \cdenot{\gamma_1}{L_1}}{\sigma}{\tau}{\sigma'}$
+    (and $\sigma' = \sigma, \tau = []$ whenever $\mathsf{struct}(p)$ holds, by \Cref{thm:structural-silent}).
+\end{enumerate}
+\end{theorem}
+Notice that liveness of $U_{\mathsf{no}}$ is required only when $\neg\mathsf{struct}(p)$: for
+structural patterns, even if an unopened sibling box points to a cell that has already been dropped
+(\Cref{sec:overview-storage}), a structural miss never dereferences the store.
+
+\subsection{Fundamental Theorem and Operational Adequacy Corollaries}
+\label{sec:meta-fundamental}
+
+\begin{theorem}[Fundamental Theorem of \capypat / \leanid{HasType.fundamental}]
+\label{thm:fundamental}
+If $\htyp{U}{\G}{e}{E}$, then $\semtyp{U}{\G}{e}{E}$.
+\end{theorem}
+
+Combining \Cref{thm:fundamental,thm:sep-sound} with fuel monotonicity (\leanid{eval\_ok\_align})
+yields concrete operational guarantees on the store and event trace (\leanid{Patterns/Safety.lean}):
+
+\begin{corollary}[Termination and Memory Safety / \leanid{HasType.safety}]
+\label{cor:safety}
+Let $\htyp{U}{\G}{e}{E}$, $\envdenot{\G}{\gamma}$, $\mathsf{SepDom}(\G, \gamma, \sigma)$, and
+$\mathsf{live}(\cdenot{\gamma}{U}, \sigma)$.
+Then there exist fuel $k$, value $v$, final store $\sigma'$, and trace $\tau$ such that
+$\mathsf{eval}\;k\;\sigma\;\gamma|_{\mathsf{val}}\;e = \mathsf{ok}(v, \sigma', \tau)$, and for
+every fuel budget $k' \in \mathbb{N}$, $\mathsf{eval}\;k'\;\sigma\;\gamma|_{\mathsf{val}}\;e \neq \ERR$.
+In particular, well-typed programs never trigger type errors, use-after-drop, or double-drop.
+\end{corollary}
+
+\begin{corollary}[Capture and Effect Prediction / \leanid{HasType.capture\_prediction}]
+\label{cor:prediction}
+Under the premises of \Cref{cor:safety}, whenever $\evalexp{\sigma}{\gamma|_{\mathsf{val}}}{e}{\sigma'}{\tau}{v}$,
+every external event on a pre-existing cell $\ell < |\sigma|$ is bounded by $\cdenot{\gamma}{U}$:
+(i) $\mathsf{read}(\ell), \mathsf{write}(\ell), \text{or }\mathsf{drop}(\ell) \in \tau \implies \ell \in R_{\cdenot{\gamma}{U}}$;
+(ii) $\mathsf{write}(\ell) \in \tau \implies \ell \in W_{\cdenot{\gamma}{U}}$; and
+(iii) $\mathsf{drop}(\ell) \in \tau \implies \ell \in D_{\cdenot{\gamma}{U}}$.
+\end{corollary}
+
+\begin{corollary}[Frame and Read-Only Heap Immutability / \leanid{HasType.frame\_immutability}, \leanid{HasType.ro\_immutability}]
+\label{cor:ro-imm}
+Under the premises of \Cref{cor:prediction}, every pre-existing live cell $\sigma[\ell] = \LIVE{n}$
+with $\ell \notin W_{\cdenot{\gamma}{U}} \cup D_{\cdenot{\gamma}{U}}$ satisfies
+$\sigma'[\ell] = \LIVE{n}$.
+In particular, if $\haskind{\G}{U}{\RO}$, then $\sigma'[\ell] = \LIVE{n}$ holds for \emph{every}
+pre-existing live cell $\ell$ in $\sigma$.
+\end{corollary}
+
+\begin{corollary}[Concrete Heap Non-Aliasing / \leanid{SepCheck.disjoint\_cells}]
+\label{cor:disjoint-cells}
+If $\envdenot{\G}{\gamma}$, $(x : \TCELL \capt C_x) \in \G$, $(y : S_y \capt C_y) \in \G$ with
+$S_y \in \set{\TCELL, \TREADER}$, and $\sepchk{\G}{\set{x^{\EPS}}}{\set{y^m}}$ for any
+$m \in \set{\RO, \EPS}$, then $\gamma|_{\mathsf{val}}(x) = \ell_x$ and
+$\gamma|_{\mathsf{val}}(y) = \ell_y$ with $\ell_x \neq \ell_y$.
+\end{corollary}
+
+Finally, to run programs over pre-allocated capability platforms (such as Scala~3 entry points
+receiving capability parameters), \leanid{PlatformSpec} constructs an initial store $\sigma_P$,
+context $\G_P$, and environment $\gamma_P$ binding $k$ distinct live cells with specified root
+authorities, discharging $\envdenot{\G_P}{\gamma_P}$, $\mathsf{SepDom}(\G_P, \gamma_P, \sigma_P)$,
+and $\mathsf{live}(\cdenot{\gamma_P}{U}, \sigma_P)$ unconditionally (\leanid{PlatformSpec.safety}).

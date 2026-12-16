@@ -1,0 +1,135 @@
+\section{Scala~3 Implementation and Mechanized Case Studies}
+\label{sec:scala}
+
+\capypat was designed in tandem with the Scala~3 pull requests moving capture checking (\#27643) and
+separation checking (\#27644) immediately after \texttt{PostTyper}.
+This section relates the calculus judgments to their compiler counterparts, delineates what the
+model abstracts away, and summarizes the Lean~4 mechanization and compiler case studies.
+
+\subsection{Correspondence with the Scala~3 Compiler}
+\label{sec:scala-compiler}
+
+\paragraph{Box adaptation and selective binder unboxing (\#27643)}
+In Scala~3, \smallcode{Setup.boxDeeply} wraps capturing type arguments of generic classes in box
+types, while monomorphic case-class fields retain their declared capturing types.
+When \smallcode{CheckCaptures} traverses a pattern tree:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item Wildcard patterns \smallcode{\_} do not unbox their expected type (\ruleref{Pat-Wild}),
+    preventing unused boxed components of generic tuples, sums, or mixed case classes from charging
+    their inner captures to enclosing closures.
+  \item Variable binders \smallcode{x @ p} unbox boxed expected types when binding \smallcode{x},
+    corresponding in \capypat to the explicit pattern constructor $\OPENPAT{x \aspat p}$
+    (\ruleref{Pat-Open} followed by \ruleref{Pat-Bind}).
+  \item Product and constructor patterns charge the outer container's read-only footprint
+    (\ruleref{Pat-Pair}, \ruleref{Pat-Inl}), which is $\emp$ for pure generic containers and $C^{\RO}$
+    for case classes holding direct capabilities.
+\end{itemize}
+
+\paragraph{Type-test narrowing and cons-tuple spines (\#27610)}
+When checking a typed pattern \smallcode{case s: Some[T] =>} or right-nested tuple pattern
+\smallcode{case a *: b *: \_ =>}, the compiler intersects or projects the scrutinee's capture-checked
+pre-type against the target constructor symbol while propagating the scrutinee's existing boxed type
+arguments into the narrowed subtype, matching $\tagref{S}{\kappa}{S'}$ (\ruleref{Pat-Typed}).
+As mechanized in \leanid{unsound\_pure\_narrowing\_not\_semTyped}, replacing $\tagref{S}{\kappa}{S'}$
+with erased pure narrowing violates \Cref{cor:prediction,cor:ro-imm} on a one-cell concrete store.
+
+\paragraph{Alternative patterns and match-result avoidance (\#27611)}
+In Scala~3, alternative patterns widen binder types across branches (modeled by $\ctxle{\Delta_{2a}}{\Delta_2}$
+in \ruleref{Pat-Alt-Struct}), and \smallcode{CheckCaptures} widens pattern-bound and branch-local
+capabilities out of the result type of a \smallcode{match} expression using existential/fresh
+avoidance (modeled by $\EXCAP{c} T$ and $\mathsf{fv}(E) \subseteq \mathsf{dom}(\G)$ in
+\ruleref{T-Case-Struct}, \ruleref{T-Case-Gen}, and \ruleref{T-Unpack}).
+
+\paragraph{Flow-sensitive linear matching and borrowing extractors (\#27644)}
+In \smallcode{SepCheck}, deconstructing a case class with \smallcode{consume} fields consumes the
+scrutinee peak and introduces fresh peaks for the extracted fields (\ruleref{Pat-LinPair}).
+For guardless structural rows, \smallcode{SepCheck} snapshots the consumption state before the
+pattern and restores it along the fallthrough edge into subsequent rows (\ruleref{T-Case-Struct});
+once a row carries a guard or invokes non-structural user code, consumption persists along the
+fallthrough edge (\ruleref{T-Case-Gen}).
+Meanwhile, \smallcode{Setup.checkProperConsume} rejects \smallcode{@consume} annotations on custom
+\smallcode{unapply} parameters, matching \ruleref{Pat-View-Dep}'s restriction to non-consuming arrows.
+
+\paragraph{Stable-identifier equality (\smallcode{9043d34217})}
+After discovering the overloaded-\smallcode{==} stashing alias shown in \Cref{sec:overview-eq},
+Scala~3's separation checker was updated to check stable-identifier patterns \smallcode{case `y` =>}
+by synthesizing and checking the actual equality call \smallcode{y == scrut} whenever \smallcode{==}
+is not guaranteed to be primitive reference/value equality.
+In \capypat, primitive equality is \ruleref{Pat-Stable}, whereas overloaded \smallcode{==} is checked
+as a general guarded row (\ruleref{T-Case-Gen}), which statically rejects \smallcode{DirectAlias.scala}
+(\leanid{overloaded\_eq\_saved\_and\_field\_not\_separated}).
+
+\subsection{Scope of the Formalization}
+\label{sec:scala-scope}
+
+\capypat intentionally models the core semantic mechanisms rather than the entirety of Scala~3:
+\begin{enumerate}[leftmargin=1.8em,itemsep=2pt,topsep=3pt]
+  \item \emph{Ordered row chains vs.\ compiled decision-tree DAGs:} \capypat evaluates and checks
+    matches row-by-row via right-nested $\CASE$ / $\CASEG$ expressions, matching the tree structure
+    immediately after \texttt{PostTyper}.
+    Subsequent compilation by \texttt{PatternMatcher} into shared decision-tree jumps~\cite{DBLP:conf/ml/Maranget08}
+    is trusted by the post-\texttt{PostTyper} architecture and is therefore not modeled.
+  \item \emph{Binary algebraic data vs.\ nominal class hierarchies and varargs:} Case classes, sums,
+    and right-nested \smallcode{*:} spines are represented via binary products ($T_1 \times T_2$,
+    $\LINPROD{c}{T_1}{T_2}$), binary sums ($T_1 + T_2$), and runtime tags $\kappa$, omitting
+    open inheritance, GADT type equalities, and \smallcode{unapplySeq} vararg slices.
+  \item \emph{First-order integer store:} Heap cells hold natural numbers ($\LIVE{n}$ or $\DEAD$)
+    rather than mutable object references.
+    Higher-order stashing such as \smallcode{Sink.saved = other} in \Cref{sec:overview-eq} is
+    modeled functionally in MNF by returning or passing the stashed cell closure/location, which
+    suffices to exhibit both the concrete aliasing bug ($\text{returning }2\text{ instead of }1$) and
+    its static rejection by $\sepchk{\G}{}{}$.
+\end{enumerate}
+
+\begin{table}[!tp]
+\caption{Correspondence between paper definitions, theorems, and compiler case studies and the Lean~4 mechanization (modules under \leanid{Patterns/}; root import \leanid{Patterns.lean}; audited by \leanid{Audit.lean}).}
+\label{tab:lean-map}
+\scriptsize
+\renewcommand{\arraystretch}{1.18}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.315\textwidth}>{\raggedright\arraybackslash}p{0.265\textwidth}>{\raggedright\arraybackslash}p{0.37\textwidth}@{}}
+\toprule
+\textbf{Concept / Result} & \textbf{Module (\texttt{Patterns/})} & \textbf{Primary Declaration(s)} \\
+\midrule
+Intrinsic De~Bruijn scopes \& renamings & \texttt{Debruijn.lean} & \texttt{Kind}, \texttt{Sig}, \texttt{BVar}, \texttt{Rename} \\
+3-element access monoid \& capture sets & \texttt{Syntax/CaptureSet.lean} & \texttt{Access.compose}, \texttt{CaptureSet} \\
+Shapes, boxes, products, sums, existentials & \texttt{Syntax/Ty.lean} & \texttt{TySort}, \texttt{Ty}, \texttt{Ty.isPureShape} \\
+Contexts, authorities \& peak demotion & \texttt{Syntax/Context.lean} & \texttt{Authority}, \texttt{Ctx}, \texttt{Ctx.demoteMask} \\
+Relational patterns \& MNF expressions & \texttt{Syntax/Exp.lean} & \texttt{Pat}, \texttt{Pat.isStructural}, \texttt{Exp} \\
+Capture, separation \& sequential composition & \texttt{TypeSystem/Capture.lean} & \texttt{Subcapt}, \texttt{SepCheck}, \texttt{SeqComp} \\
+Tag refinement, subtyping \& typing rules & \texttt{TypeSystem/Typing.lean} & \texttt{TagRefine}, \texttt{Subtyp}, \texttt{ChecksPat}, \texttt{HasType} \\
+Mutable store ($\LIVE{n}$/$\DEAD$) \& traces & \texttt{Semantics/Store.lean} & \texttt{Store}, \texttt{CellEntry}, \texttt{Event}, \texttt{Trace} \\
+Big-step evaluation \& silence (\Cref{thm:structural-silent}) & \texttt{Semantics/Eval.lean} & \texttt{eval}, \texttt{evalPat}, \texttt{evalPat\_structural\_silent} \\
+Kripke logical relation \& \Cref{lem:access-hom} & \texttt{Denotation.lean} & \texttt{CapAuth}, \texttt{UseAuth}, \texttt{StepEffect}, \texttt{Ty.denot} \\
+Renaming \& authority-only substitution & \texttt{Denotation/Props.lean} & \texttt{Ty.denot\_rename}, \texttt{SemSubst}, \texttt{Ty.denot\_subst} \\
+Non-interference (\Cref{thm:sep-sound}) \& static lemmas & \texttt{Soundness/Judgments.lean} & \texttt{SepCheck.sound}, \texttt{Subtyp.sound}, \texttt{CtxJoinLe.sound} \\
+Pattern \& fundamental soundness (\Cref{thm:pat-sound,thm:fundamental}) & \texttt{Soundness.lean} & \texttt{PreserveLive}, \texttt{ChecksPat.sound}, \texttt{HasType.fundamental} \\
+Safety, prediction, $\RO$ frame \& non-aliasing (\Cref{cor:safety,cor:prediction,cor:ro-imm,cor:disjoint-cells}) & \texttt{Safety.lean} & \texttt{HasType.safety}, \texttt{HasType.ro\_immutability}, \texttt{SepCheck.disjoint\_cells} \\
+\midrule
+\#27643 Boxed vs.\ direct/mixed storage \& dropped sibling & \texttt{Examples/Storage.lean} & \texttt{boxedPair\_survives\_dropped\_sibling\_typed}, \texttt{mixedNode\_*} \\
+\#27610 Safe tag narrowing \& unsound pure counterexample & \texttt{Examples/CaptureBugs.lean} & \texttt{tagNarrow\_preserves\_box\_typed}, \texttt{unsound\_pure\_narrowing\_*} \\
+\texttt{*:} spine, \#27611 alternatives \& $\EXCAP{d}$ return avoidance & \texttt{Examples/CaptureBugs.lean} & \texttt{consSpine\_second\_typed}, \texttt{alt\_binder\_*}, \texttt{match\_return\_*} \\
+\#27644 Guardless linear rollback vs.\ guarded retry fault & \texttt{Examples/LinearMatch.lean} & \texttt{linear\_structural\_fallthrough\_typed}, \texttt{linear\_guarded\_retry\_*} \\
+Borrowing vs.\ consuming \texttt{unapply} \& \texttt{9043d34217} \texttt{==} aliasing & \texttt{Examples/ExtractorsAndEq.lean} & \texttt{view\_dep\_borrow\_typed}, \texttt{stable\_eq\_*}, \texttt{overloaded\_eq\_*} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Lean~4 Mechanization Overview}
+\label{sec:scala-lean}
+
+The entire \capypat development is mechanized in Lean~4 (\texttt{v4.36.0}) using only Lean's core
+standard library (\texttt{Init}), with zero external dependencies and \texttt{-DwarningAsError=true}.
+\Cref{tab:lean-map} maps the definitions, metatheorems, and compiler case studies in this paper to
+their Lean~4 modules and declarations.
+
+Across 20 modules under \leanid{Patterns/} (3{,}032 declarations in total), the mechanization
+contains zero custom \texttt{axiom} declarations and zero \texttt{sorry} placeholders.
+An automated audit script (\leanid{Audit.lean}, run via \texttt{make check}) inspects the compiled
+environment in \texttt{CoreM} to verify full directory import closure and confirm that all 46 core
+and example theorems depend solely on Lean's standard logical axioms
+($\set{\texttt{propext}, \texttt{Classical.choice}, \texttt{Quot.sound}}$), followed by fresh
+external kernel replay via \texttt{leanchecker --fresh Patterns}.
+In addition, \leanid{Demo.lean} (\texttt{make demo}) executes both the well-typed example programs
+and the rejected counterexamples on concrete stores, exhibiting clean values and traces for the
+well-typed terms alongside deterministic runtime faults or aliasing anomalies for the statically
+rejected ones.

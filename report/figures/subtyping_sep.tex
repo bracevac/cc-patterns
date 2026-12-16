@@ -1,0 +1,120 @@
+\begin{figure}[!tp]
+\rulefigsetup
+
+\judgheader{Subcapturing and Mutability Kinding}{\subc{\G}{C_1}{C_2} \quad \haskind{\G}{C}{m}}
+\begin{mathpar}
+  \infrule[\ruledef{SC-Var}]
+    {(x : S \capt C) \in \G}
+    {\subc{\G}{\set{x^{\EPS}}}{C}}
+
+  \infrule[\ruledef{SC-CVar}]
+    {(c :^{\alpha} C) \in \G}
+    {\subc{\G}{\set{c^{\EPS}}}{C}}
+
+  \infrule[\ruledef{SC-Acc}]
+    {a_1 \le a_2}
+    {\subc{\G}{\accapply{C}{a_1}}{\accapply{C}{a_2}}}
+
+  \infrule[\ruledef{SC-AccMono}]
+    {\subc{\G}{C_1}{C_2}}
+    {\subc{\G}{\accapply{C_1}{a}}{\accapply{C_2}{a}}}
+
+  \infrule[\ruledef{K-Eps}]
+    {\mathsf{acc}(C)}
+    {\haskind{\G}{C}{\EPS}}
+
+  \infrule[\ruledef{K-RO}]
+    {\mathsf{acc}(C)}
+    {\haskind{\G}{\accapply{C}{\RO}}{\RO}}
+
+  \infrule[\ruledef{K-Sub}]
+    {\subc{\G}{C_1}{C_2} \andalso \haskind{\G}{C_2}{m}}
+    {\haskind{\G}{C_1}{m}}
+\end{mathpar}
+
+\judgheader[($\mathsf{sep}(\alpha) \iff \alpha \in \set{\EXCL, \CONSUMABLE}$)]{Disjointness, Separation, Drop Coverage, and Sequential Composition}{\sepchk{\G}{C_1}{C_2} \quad \seqcomp{\G}{U_1}{\mu}{U_2}}
+\begin{mathpar}
+  \infrule[\ruledef{Disj-Roots}]
+    {(c_1 :^{\alpha_1} \TTOP) \in \G \andalso (c_2 :^{\alpha_2} \TTOP) \in \G \andalso
+     \mathsf{sep}(\alpha_1) \andalso \mathsf{sep}(\alpha_2) \andalso c_1 \neq c_2}
+    {\disjcap{\G}{\set{c_1^{a_1}}}{\set{c_2^{a_2}}}}
+
+  \infrule[\ruledef{Sep-Disj}]
+    {\disjcap{\G}{C_1}{C_2}}
+    {\sepchk{\G}{C_1}{C_2}}
+
+  \infrule[\ruledef{Sep-RO}]
+    {\haskind{\G}{C_1}{\RO} \andalso \haskind{\G}{C_2}{\RO}}
+    {\sepchk{\G}{C_1}{C_2}}
+
+  \infrule[\ruledef{Sep-Sub}]
+    {\subc{\G}{C_1'}{C_1} \andalso \sepchk{\G}{C_1}{C_2}}
+    {\sepchk{\G}{C_1'}{C_2}}
+
+  \infrule[\ruledef{DC-CVar}]
+    {(c :^{\CONSUMABLE} \TTOP) \in \G \andalso c \in \mu}
+    {\dropcov{\G}{\set{c^{\DROP}}}{\mu}}
+
+  \infrule[\ruledef{DC-Var}]
+    {(x : S \capt C) \in \G \andalso \dropcov{\G}{\accapply{C}{\DROP}}{\mu}}
+    {\dropcov{\G}{\set{x^{\DROP}}}{\mu}}
+
+  \infrule[\ruledef{SeqComp}]
+    {\dropcov{\G}{U_1}{\mu} \andalso \forall c \in \mu.\; \disjcap{\G}{\set{c^{\EPS}}}{U_2}}
+    {\seqcomp{\G}{U_1}{\mu}{U_2}}
+\end{mathpar}
+
+\judgheader{Safe Runtime Tag Refinement and Selected Subtyping Rules}{\tagref{S}{\kappa}{S'} \quad \subs{\G}{T_1}{T_2}}
+\begin{mathpar}
+  \infax[\ruledef{TR-TopBase}]
+    {\tagref{\TTOP}{\kappa_B}{B} \quad (B \in \set{\TUNIT,\TBOOL,\TNAT})}
+
+  \infax[\ruledef{TR-Box}]
+    {\tagref{\BOX T}{\formalword{box}}{\BOX T}}
+
+  \infax[\ruledef{TR-Prod}]
+    {\tagref{T_1 \times T_2}{\formalword{pair}}{T_1 \times T_2}}
+
+  \infax[\ruledef{TR-LinProd}]
+    {\tagref{\LINPROD{c}{T_1}{T_2}}{\formalword{lpair}}{\LINPROD{c}{T_1}{T_2}}}
+
+  \infax[\ruledef{TR-Inl}]
+    {\tagref{T_1 + T_2}{\formalword{inl}}{\TAGGED{\formalword{inl}}{(T_1 + T_2)}}}
+
+  \infax[\ruledef{TR-Inr}]
+    {\tagref{T_1 + T_2}{\formalword{inr}}{\TAGGED{\formalword{inr}}{(T_1 + T_2)}}}
+
+  \infax[\ruledef{Sub-CellReader}]
+    {\subs{\G}{\TCELL}{\TREADER}}
+
+  \infax[\ruledef{Sub-TagForget}]
+    {\subs{\G}{\TAGGED{\kappa}{S}}{S}}
+
+  \infrule[\ruledef{Sub-Box}]
+    {\subs{\G}{T_1}{T_2}}
+    {\subs{\G}{\BOX T_1}{\BOX T_2}}
+
+  \infrule[\ruledef{Sub-Prod}]
+    {\subs{\G}{T_1}{T_1'} \andalso \subs{\G}{T_2}{T_2'}}
+    {\subs{\G}{T_1 \times T_2}{T_1' \times T_2'}}
+
+  \infrule[\ruledef{Sub-LinProd}]
+    {\subs{\G, c :^{\SHARED} \TTOP}{T_1}{T_1'} \andalso \subs{\G, c :^{\SHARED} \TTOP}{T_2}{T_2'}}
+    {\subs{\G}{\LINPROD{c}{T_1}{T_2}}{\LINPROD{c}{T_1'}{T_2'}}}
+
+  \infrule[\ruledef{Sub-Capt}]
+    {\subc{\G}{C_1}{C_2} \andalso \subs{\G}{S_1}{S_2}}
+    {\subs{\G}{S_1 \capt C_1}{S_2 \capt C_2}}
+
+  \infrule[\ruledef{Sub-Arrow}]
+    {\subs{\G}{T_2}{T_1} \andalso \subs{\G, x : T_2}{E_1}{E_2}}
+    {\subs{\G}{(x : T_1) \to E_1}{(x : T_2) \to E_2}}
+
+  \infrule[\ruledef{Sub-Exi}]
+    {\subs{\G, c :^{\SHARED} \TTOP}{T_1}{T_2}}
+    {\subs{\G}{\EXCAP{c} T_1}{\EXCAP{c} T_2}}
+\end{mathpar}
+\caption{Selected subcapturing, separation, sequential-composition, tag-refinement, and subtyping rules ($\mathsf{acc}(C)$ holds when $C$ contains no $\DROP$ entries; reflexive, transitive, lattice, and congruence rules are standard).}
+\Description{Inference rules for subcapturing, mutability kinding, strict disjointness, separation checking, drop coverage, sequential composition, runtime tag refinement, and subtyping.}
+\label{fig:subtyping-sep}
+\end{figure}

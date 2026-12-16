@@ -1,0 +1,300 @@
+% Typography, inference-rule layout, code listings, and formal notation macros
+% Modeled after the PACMPL (acmsmall) style of What's in the Box, Classifying Capabilities, and System Capybara.
+
+\usepackage{mathtools}
+\usepackage{multicol}
+\usepackage{xspace}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{mdframed}
+\usepackage{listings}
+\usepackage{stmaryrd}
+\usepackage{mathpartir}
+
+% Bold sans-serif run-in paragraph headings
+\makeatletter
+\def\@parfont{\sffamily\bfseries}
+\makeatother
+
+\newcommand{\rwpar}[1]{\par\addvspace{0.35\baselineskip}%
+  \noindent{\sffamily\bfseries #1.}\enspace\ignorespaces}
+
+% Subtle highlight colors
+\definecolor{newrule}{RGB}{240, 243, 250}
+\definecolor{niceblue}{RGB}{30, 120, 255}
+\definecolor{judgline}{gray}{0.4}
+\newcommand{\new}[1]{\colorbox{newrule}{$\displaystyle#1$}}
+\newcommand{\mblue}[1]{\textcolor{niceblue}{#1}}
+
+% ============================================================================
+% Eyebrow-style inference rules inside mathpar
+% ============================================================================
+\makeatletter
+\newbox\@labelbox
+\newbox\rulebox
+\newcommand{\andalso}{\quad\quad}
+
+\newcommand{\eyebrowsize}{\fontsize{6.5}{7}\selectfont}
+\newcommand{\eyebrowrule}[2]{%
+  \setbox\rulebox\hbox{$\displaystyle #2$}%
+  \setbox\@labelbox\hbox{\eyebrowsize #1}%
+  \vbox{\hbox{\box\@labelbox}\kern 0.4pt\hbox{\box\rulebox}}}
+
+\newcommand{\ruleframe}[2]{%
+  \setbox\z@\hbox{$\begin{array}{@{}c@{}}#1\end{array}$}%
+  \setbox\tw@\hbox{$\begin{array}{@{}c@{}}#2\end{array}$}%
+  \dimen@\wd\z@ \ifdim\wd\tw@>\dimen@ \dimen@\wd\tw@ \fi
+  \vbox{\hbox to\dimen@{\hfil\box\z@\hfil}\kern1.4pt\hrule height.4pt\kern1.6pt
+        \hbox to\dimen@{\hfil\box\tw@\hfil}}}
+
+\newcommand{\infrule}[3][]{%
+  \ifx\\#1\\%
+    \leavevmode\hbox{$\displaystyle \ruleframe{#2}{#3}$}%
+  \else
+    \leavevmode\eyebrowrule{#1}{\ruleframe{#2}{#3}}%
+  \fi}
+
+\newcommand{\infax}[2][]{%
+  \ifx\\#1\\%
+    \leavevmode\hbox{$\displaystyle #2$}%
+  \else
+    \leavevmode\eyebrowrule{#1}{\vbox{\kern1.2pt\hrule height.4pt\kern1.6pt\hbox{$\displaystyle #2$}}}%
+  \fi}
+\makeatother
+
+\mprset{andskip=1.2em plus 0.5fil minus 0.5em}
+\renewcommand{\MathparLineskip}{\lineskiplimit=0.55em\lineskip=0.55em plus 0.12em}
+
+\newcommand{\rulefigsetup}{%
+  \footnotesize
+  \renewcommand{\andalso}{\hspace{0.65em}}%
+  \renewcommand{\arraystretch}{0.95}%
+  \setlength{\abovedisplayskip}{0.3em plus 0.1em minus 0.1em}%
+  \setlength{\belowdisplayskip}{0.3em plus 0.1em minus 0.1em}%
+}
+
+\newcommand{\inlinerulesetup}{%
+  \rulefigsetup
+  \setlength{\abovedisplayskip}{0.5em plus 0.15em minus 0.15em}%
+  \setlength{\belowdisplayskip}{0.5em plus 0.15em minus 0.15em}%
+}
+
+% Judgment section header: bold sans title at left, boxed judgment form at right
+\newcommand{\judgtitle}[1]{{\sffamily\bfseries #1}}
+\newcommand{\judgbox}[1]{{%
+  \setlength{\fboxrule}{0.35pt}%
+  \color{judgline}\fbox{\color{black}$\mathstrut#1$}}}
+\newcommand{\judgheader}[3][]{%
+  \par\addvspace{0.45em}%
+  \noindent\judgtitle{#2}%
+  \if\relax\detokenize{#1}\relax\else\quad {\footnotesize #1}\fi
+  \hfill{\setlength{\fboxsep}{2.2pt}\judgbox{#3}}\par
+  \nobreak\addvspace{0.25em}%
+}
+
+% Rule definition and hyperlinked cross-reference macros
+\newcounter{RuleRef}
+\newcommand{\ruledef}[1]{%
+  \refstepcounter{RuleRef}\textsc{#1}\label{rule:#1}}
+\newcommand{\ruledefN}[2]{%
+  \refstepcounter{RuleRef}\textsc{#2}\label{rule:#1}}
+\newcommand{\ruleref}[1]{\textsc{\hyperref[rule:#1]{#1}}}
+
+% Compact syntax grammar helpers
+\newcommand{\synname}[1]{{\normalfont\scriptsize\color{black!60}#1}}
+\newcommand{\syntag}[1]{\tag*{\synname{#1}}}
+
+% ============================================================================
+% Scala 3 / Dotty code listings
+% ============================================================================
+\lstdefinelanguage{dotty}{
+  basicstyle=\footnotesize\ttfamily,
+  keywords={erased, val, var, if, then, in, handle,
+    return, def, match, case, new, type, trait, exists,
+    package, object, given, eff, mut, iso, imm, ro, mv, shrd, rd,
+    pretype, class, extends, extension, infix, else,
+    box, unbox, try, catch, import, throw, throws, using,
+    use, cap, this, consume, sealed, override, private, protected,
+    transparent, inline, opaque, open, tracked, lazy, enum, abstract, final, any, fresh, update,
+    true, false, null},
+  keywordstyle=\bfseries\color{magenta!80!black},
+  morekeywords=[2]{@use, @consume, @assumeSafe, @untrackedCaptures, @retains},
+  keywordstyle=[2]{\color{teal!85!black}},
+  sensitive=true,
+  comment=[l]{//},
+  morecomment=[s]{/*}{*/},
+  commentstyle=\color{green!40!black},
+  stringstyle=\color{green!50!black},
+  morestring=[b]",
+  columns=flexible,
+  keepspaces=true,
+  showstringspaces=false,
+  alsoletter={@},
+}
+\lstset{
+  language=dotty,
+  aboveskip=2pt,
+  belowskip=2pt,
+  xleftmargin=2pt,
+  breaklines=true,
+  breakatwhitespace=true,
+}
+
+\emergencystretch=1.4em
+
+% Allow large inference-rule figures to sit cleanly in their sections rather than drifting to end
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.80}
+\renewcommand{\textfraction}{0.06}
+\renewcommand{\floatpagefraction}{0.82}
+
+\lstnewenvironment{code}[1][]
+  {\lstset{language=dotty,
+    basicstyle=\footnotesize\ttfamily,
+    backgroundcolor=\color{gray!5},
+    frame=trbL, framerule=0pt, rulecolor=\color{blue!20!gray!45},
+    rulesep=1.5pt, rulesepcolor=\color{blue!20!gray!45},
+    framesep=0pt,
+    framexleftmargin=5pt, framexrightmargin=2pt,
+    framextopmargin=3pt, framexbottommargin=3pt,
+    xleftmargin=6pt,
+    columns=flexible, keepspaces=true, showstringspaces=false,
+    extendedchars=true, breaklines=false,
+    aboveskip=4pt, belowskip=3pt, #1}}
+  {}
+
+\newcommand{\smallcode}[1]{{\normalfont\upshape\footnotesize\texttt{#1}}}
+\newcommand{\leanid}[1]{{\normalfont\upshape\footnotesize\texttt{#1}}}
+
+% ============================================================================
+% Calculi & System Names
+% ============================================================================
+\newcommand{\ccformal}{\texorpdfstring{\textsf{CC}\ensuremath{_{<:\Box}}}{CC<:box}\xspace}
+\newcommand{\capless}{\textsf{Capless}\xspace}
+\newcommand{\capybara}{\textsf{Capybara}\xspace}
+\newcommand{\capypat}{\texorpdfstring{\textsf{Capybara}\ensuremath{^{\mathsf{pat}}}}{Capybara-pat}\xspace}
+
+% ============================================================================
+% Formal Syntax and Judgments of Capybara^pat
+% ============================================================================
+\makeatletter
+\newcommand{\formalttsize}{%
+  \fontsize{\dimexpr\f@size pt*93/100\relax}{\f@baselineskip}\selectfont}
+\newcommand{\capttsize}{%
+  \dimen@=\dimexpr\f@size pt*9/10\relax
+  \ifdim\dimen@>8pt \dimen@=8pt\fi
+  \fontsize{\dimen@}{\f@baselineskip}\selectfont}
+\makeatother
+\DeclareTextFontCommand{\formalword}{\upshape\mdseries\ttfamily\formalttsize}
+\DeclareTextFontCommand{\formalkw}{\upshape\bfseries\ttfamily\formalttsize}
+\DeclareTextFontCommand{\formalcapkw}{\upshape\bfseries\ttfamily\capttsize}
+\newcommand{\capkw}[1]{\textcolor{magenta!80!black}{\formalcapkw{#1}}}
+
+% Capture qualifier wedge
+\newcommand{\smallwedge}{\mathrel{\!\text{\raisebox{0.7ex}{\scalebox{0.6}{$\wedge$}}}\!}}
+\newcommand{\capt}{\smallwedge}
+
+% Access modes and root authorities
+\newcommand{\RO}{\capkw{ro}}
+\newcommand{\EPS}{\varepsilon}
+\newcommand{\DROP}{\capkw{drop}}
+\newcommand{\SHARED}{\mathsf{sh}}
+\newcommand{\EXCL}{\mathsf{excl}}
+\newcommand{\CONSUMABLE}{\mathsf{lin}}
+\newcommand{\CONSUMED}{\mathsf{dead}}
+
+% Sets and contexts
+\newcommand{\G}{\Gamma}
+\newcommand{\emp}{\emptyset}
+\newcommand{\set}[1]{\{#1\}}
+\newcommand{\cs}[1]{\mathsf{cs}(#1)}
+\newcommand{\demote}[2]{#1 \setminus #2}
+\newcommand{\refinecs}[2]{#1\lfloor #2 \rfloor}
+\newcommand{\accapply}[2]{#1^{#2}}
+
+% Types & Shapes
+\newcommand{\TTOP}{\top}
+\newcommand{\TUNIT}{\formalword{Unit}}
+\newcommand{\TBOOL}{\formalword{Bool}}
+\newcommand{\TNAT}{\formalword{Nat}}
+\newcommand{\TCELL}{\formalword{Cell}}
+\newcommand{\TREADER}{\formalword{Reader}}
+\newcommand{\BOX}{\Box\,}
+\newcommand{\EXCAP}[1]{\exists #1.\,}
+\newcommand{\TAGGED}[2]{#2\!\upharpoonright\!#1}
+\newcommand{\LINPROD}[3]{#2 \otimes_{#1} #3}
+\newcommand{\CONS}[3]{\forall^{\CONSUMABLE}#1.\,#2 \multimap #3}
+\newcommand{\CPOLY}[3]{\forall^{#1}[#2].\,#3}
+
+% Terms
+\newcommand{\LET}{\formalkw{let}\ }
+\newcommand{\UNPACK}{\formalkw{unpack}\ }
+\newcommand{\IN}{\ \formalkw{in}\ }
+\newcommand{\TTRUE}{\formalkw{true}}
+\newcommand{\TFALSE}{\formalkw{false}}
+\newcommand{\TBOX}{\formalkw{box}}
+\newcommand{\UNBOX}{\formalkw{unbox}}
+\newcommand{\INL}{\formalkw{inl}}
+\newcommand{\INR}{\formalkw{inr}}
+\newcommand{\PAIR}[2]{\langle #1, #2 \rangle}
+\newcommand{\LINPAIR}[2]{\langle #1, #2 \rangle_{\!\otimes}}
+\newcommand{\PACK}[2]{\formalkw{pack}\langle #1, #2 \rangle}
+\newcommand{\ALLOCOP}{\formalkw{alloc}}
+\newcommand{\MKREADER}{\formalkw{reader}}
+\newcommand{\READOP}{\formalkw{read}}
+\newcommand{\WRITEOP}{\formalkw{write}}
+\newcommand{\DROPOP}{\formalkw{drop}}
+\newcommand{\IFKW}{\formalkw{if}\ }
+\newcommand{\THENKW}{\ \formalkw{then}\ }
+\newcommand{\ELSEKW}{\ \formalkw{else}\ }
+\newcommand{\CASE}{\formalkw{case}\ }
+\newcommand{\CASEG}{\formalkw{case}_{\mathsf{g}}\ }
+\newcommand{\OF}{\ \formalkw{of}\ }
+\newcommand{\IFG}{\formalkw{if}\ }
+\newcommand{\ELSE}{\ \formalkw{else}\ }
+
+% Patterns
+\newcommand{\wild}{\mathord{\text{\texttt{\_}}}}
+\newcommand{\aspat}{\mathbin{\text{\texttt{@}}}}
+\newcommand{\alt}{\mathbin{\vert}}
+\newcommand{\STABLE}[1]{\formalkw{eq}(#1)}
+\newcommand{\OPENPAT}[1]{\formalkw{open}(#1)}
+\newcommand{\TYPEDPAT}[2]{#2 : #1}
+\newcommand{\VIEWPAT}[2]{#1 \rightarrow #2}
+
+% Judgments
+\newcommand{\subc}[3]{#1 \vdash #2 <:_{\mathsf{c}} #3}
+\newcommand{\subb}[3]{#1 \vdash #2 <:_{\mathsf{b}} #3}
+\newcommand{\haskind}[3]{#1 \vdash #2 : #3}
+\newcommand{\usable}[2]{\mathsf{usable}(#1, #2)}
+\newcommand{\exclcap}[2]{\mathsf{excl}(#1, #2)}
+\newcommand{\conscap}[2]{\mathsf{lin}(#1, #2)}
+\newcommand{\disjcap}[3]{#1 \vdash #2 \perp_{!} #3}
+\newcommand{\sepchk}[3]{#1 \vdash #2 \perp #3}
+\newcommand{\dropcov}[3]{#1 \vdash #2 \rhd #3}
+\newcommand{\seqcomp}[4]{#1 \vdash #2 \triangleright #3 \triangleright #4}
+\newcommand{\tagref}[3]{#1 \downarrow #2 \leadsto #3}
+\newcommand{\subs}[3]{#1 \vdash #2 <: #3}
+\newcommand{\ctxle}[2]{#1 \preceq #2}
+\newcommand{\htyp}[4]{#1 \mathrel{\#} #2 \vdash #3 : #4}
+\newcommand{\semtyp}[4]{#1 \mathrel{\#} #2 \vDash #3 : #4}
+\newcommand{\chkpat}[9]{#1;\,#2;\,#3;\,#4 \vdash #5 \triangleleft #6 \leadsto_{#7} #8 \mid #9}
+
+% Store and Operational Semantics
+\newcommand{\LIVE}[1]{\mathsf{live}(#1)}
+\newcommand{\DEAD}{\mathsf{dead}}
+\newcommand{\evalexp}[6]{\langle #1 \mid #2 \mid #3 \rangle \Downarrow \langle #4 \mid #5 \mid #6 \rangle}
+\newcommand{\evalpat}[5]{\langle #1 \mid #2 \mid #3 \triangleright #4 \rangle \Downarrow #5}
+\newcommand{\HIT}[3]{\mathsf{hit}(#1, #2, #3)}
+\newcommand{\MISS}[2]{\mathsf{miss}(#1, #2)}
+\newcommand{\ERR}{\mathsf{error}}
+
+% Logical Relation
+\newcommand{\sdenot}[4]{\mathcal{S}_{#1}\llbracket #2 \rrbracket_{#3}(#4)}
+\newcommand{\tdenot}[4]{\mathcal{V}_{#1}\llbracket #2 \rrbracket_{#3}(#4)}
+\newcommand{\exidenot}[6]{\mathcal{E}_{#1}\llbracket #2 \rrbracket(#3, #4, #5, #6)}
+\newcommand{\cdenot}[2]{\llbracket #2 \rrbracket_{#1}}
+\newcommand{\envdenot}[2]{\mathcal{G}\llbracket #1 \rrbracket(#2)}
+\newcommand{\stepeff}[4]{\mathsf{StepEff}(#1, #2, #3, #4)}
+\newcommand{\preslive}[2]{\mathsf{PresLive}(#1, #2)}

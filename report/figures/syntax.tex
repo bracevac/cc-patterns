@@ -1,0 +1,76 @@
+\begin{figure}[!tp]
+\rulefigsetup
+\begin{align*}
+  m &\Coloneqq \RO \mid \EPS
+    &\syntag{Mutability} \\
+  a &\Coloneqq m \mid \DROP \qquad (\RO \le \EPS \le \DROP)
+    &\syntag{Access Modes} \\
+  \alpha &\Coloneqq \SHARED \mid \EXCL \mid \CONSUMABLE \mid \CONSUMED
+    &\syntag{Root Authorities} \\
+  \pi &\Coloneqq \SHARED \mid \EXCL
+    &\syntag{Quantifier Authorities} \\
+  \kappa &\Coloneqq \formalword{unit} \mid \formalword{bool} \mid \formalword{nat}
+             \mid \formalword{box} \mid \formalword{pair} \mid \formalword{lpair}
+             \mid \formalword{inl} \mid \formalword{inr}
+    &\syntag{Runtime Constructor Tags} \\
+  C, D, U, L &\Coloneqq \emp \mid C_1 \cup C_2 \mid \set{x^{a}} \mid \set{c^{a}}
+    &\syntag{Capture and Use Sets} \\
+  B &\Coloneqq \TTOP \mid C
+    &\syntag{Capture Bounds} \\[2pt]
+  S &\Coloneqq \TTOP \mid X \mid \TUNIT \mid \TBOOL \mid \TNAT \mid \TCELL \mid \TREADER
+    &\syntag{Shape Types} \\
+    &\;\mid\; \BOX T \mid T_1 \times T_2 \mid \LINPROD{c}{T_1}{T_2} \mid T_1 + T_2 \mid \TAGGED{\kappa}{S} \\
+    &\;\mid\; (x : T_1) \to E_2 \mid \CONS{c}{T_1}{E_2}
+      \mid \forall [X <: S_1].\, E_2 \mid \CPOLY{\pi}{c <: B}{E_2} \\
+  T &\Coloneqq S \capt C
+    &\syntag{Capturing Types ($S$ shorthand for $S \capt \emp$)} \\
+  E &\Coloneqq T \mid \EXCAP{c} T
+    &\syntag{Existential Result Types} \\[2pt]
+  \G, \Delta &\Coloneqq \cdot \mid \G,\, x : T \mid \G,\, X <: S \mid \G,\, c :^{\alpha} B
+    &\syntag{Typing Contexts} \\[2pt]
+  p &\Coloneqq \wild \mid b \mid n \mid \STABLE{y} \mid x \aspat p \mid \OPENPAT{p} \mid (\TYPEDPAT{\kappa}{p})
+    &\syntag{Patterns ($x$ shorthand for $x \aspat \wild$)} \\
+    &\;\mid\; \INL(p) \mid \INR(p) \mid \PAIR{p_1}{p_2} \mid \LINPAIR{p_1}{p_2}
+      \mid p_1 \alt p_2 \mid \VIEWPAT{f}{p} \\[2pt]
+  e, g, u &\Coloneqq x \mid () \mid b \mid n \mid \TBOX(x) \mid \UNBOX(x)
+    &\syntag{Expressions (MNF)} \\
+    &\;\mid\; \PAIR{x}{y} \mid \LINPAIR{x}{y} \mid \INL(x) \mid \INR(x) \mid \PACK{C}{x} \\
+    &\;\mid\; \ALLOCOP(x) \mid \MKREADER(x) \mid \READOP(x) \mid \WRITEOP(x, y) \mid \DROPOP(x) \\
+    &\;\mid\; \lambda(x : T).\, e \mid \lambda^{\CONSUMABLE}(c, x : T).\, e
+      \mid \Lambda[X <: S].\, e \mid \Lambda^{\pi}[c <: B].\, e \\
+    &\;\mid\; f\;x \mid f \multimap_{\mathsf{app}} x \mid f\;[S] \mid f\;[C] \\
+    &\;\mid\; \LET x = e_1 \IN e_2 \mid \UNPACK \PAIR{c}{x} = e_1 \IN e_2 \mid \IFKW x \THENKW e_1 \ELSEKW e_2 \\
+    &\;\mid\; \CASE z \OF p \Rightarrow e \ELSE u \mid \CASEG z \OF p \;\IFG g \Rightarrow e \ELSE u \\[2pt]
+  v &\Coloneqq () \mid b \mid n \mid \ell \mid \TBOX(v) \mid \PAIR{v_1}{v_2} \mid \LINPAIR{v_1}{v_2} \mid \INL(v) \mid \INR(v)
+    &\syntag{Runtime Values} \\
+    &\;\mid\; \langle \rho, \lambda x.\,e \rangle \mid \langle \rho, \lambda^{\CONSUMABLE}(c,x).\,e \rangle
+      \mid \langle \rho, \Lambda X.\,e \rangle \mid \langle \rho, \Lambda c.\,e \rangle \\
+  \sigma &\in \mathsf{List}(\LIVE{\mathbb{N}} \uplus \set{\DEAD}), \qquad
+  \tau \in \mathsf{List}(\mathsf{alloc}(\ell) \mid \mathsf{read}(\ell) \mid \mathsf{write}(\ell) \mid \mathsf{drop}(\ell))
+    &\syntag{Mutable Stores and Event Traces}
+\end{align*}
+\par\kern-2pt
+\[
+\begin{array}{@{}l@{\quad}l@{}}
+  \textbf{Access Monoid } (a \circ b)\text{:} &
+  \EPS \circ b = b,\;
+  \RO \circ m = \RO,\;
+  \RO \circ \DROP = \DROP,\;
+  \DROP \circ \RO = \RO,\;
+  \DROP \circ \EPS = \DROP,\;
+  \DROP \circ \DROP = \DROP \\[2pt]
+  \textbf{Set Action } (\accapply{C}{a})\text{:} &
+  \accapply{\emp}{a} = \emp,\quad
+  \accapply{(C_1 \cup C_2)}{a} = \accapply{C_1}{a} \cup \accapply{C_2}{a},\quad
+  \accapply{\set{z^{b}}}{a} = \set{z^{a \circ b}} \\[2pt]
+  \textbf{Pure Shapes } \mathsf{pure}(S)\text{:} &
+  S \in \set{\TUNIT,\, \TBOOL,\, \TNAT,\, \BOX T} \\[2pt]
+  \textbf{Structural } \mathsf{struct}(p)\text{:} &
+  \text{true on } \wild, b, n, x \aspat p, \OPENPAT{p}, (\TYPEDPAT{\kappa}{p}), \INL(p), \INR(p), \PAIR{p_1}{p_2}, \LINPAIR{p_1}{p_2}, p_1 \alt p_2 \\
+  & \text{(false on } \STABLE{y}\text{ and } \VIEWPAT{f}{p}\text{)}
+\end{array}
+\]
+\caption{Syntax, runtime domains, and access-mode algebra of \capypat.}
+\Description{Grammar of mutability modes, access modes, authorities, types, contexts, patterns, MNF expressions, runtime values, stores, traces, and the three-element access-composition monoid of Capybara-pat.}
+\label{fig:syntax}
+\end{figure}

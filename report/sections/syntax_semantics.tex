@@ -1,0 +1,169 @@
+\section{Syntax and Store Semantics of \capypat}
+\label{sec:syntax}
+
+\Cref{fig:syntax} gives the syntax of \capypat, and \Cref{fig:eval} presents its big-step
+operational semantics over a concrete mutable store.
+Following prior capture calculi~\cite{DBLP:journals/toplas/BoruchGruszeckiOLLB23,whatisinthebox,classifying-capabilities},
+expressions are presented in monadic normal form (MNF), where term arguments to constructors,
+primitive operations, and applications are variables bound by $\LET$ or $\UNPACK$.
+
+\subsection{Intrinsically-Scoped Signatures and Relational Patterns}
+\label{sec:syntax-scoping}
+
+In the paper we write named term variables $x, y, z, f$, shape variables $X$, and capture variables
+$c, d$ for readability.
+In the Lean~4 mechanization, all syntax is intrinsically typed over scope signatures
+$s \in \mathsf{List}(\set{\mathsf{var}, \mathsf{tvar}, \mathsf{cvar}})$ using typed De~Bruijn indices
+$\mathsf{BVar}\;s\;k$.
+
+Indexing patterns requires some care because subpatterns extend the binder scope sequentially: in a
+pair pattern $\PAIR{p_1}{p_2}$, binders introduced by $p_1$ remain in scope across $p_2$ and in the
+right-hand side of the enclosing case row, while stable-identifier tests $\STABLE{y}$ and custom
+extractors $\VIEWPAT{f}{p}$ refer back to variables in the outer scope $s$ of the \texttt{match}
+expression.
+Rather than computing an output signature by list concatenation (which introduces associative
+signature casts throughout substitution and operational proofs), we index patterns relationally as
+scope transitions $\mathsf{Pat}\;s\;s_1\;s_2$ from an incoming scope $s_1$ (extending $s$) to an
+outgoing scope $s_2$:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item Leaf patterns ($\wild$, literals $b$ and $n$, and $\STABLE{y}$ for $y \in s$) leave the
+    binder scope unchanged ($s_1 \to s_1$).
+  \item Variable binding $x \aspat p$ runs $p : s_1 \to s_2$ and extends the scope by one term
+    binder ($s_1 \to (s_2, \mathsf{var})$).
+  \item Sequential pair $\PAIR{p_1}{p_2}$ composes $p_1 : s_1 \to s_2$ with $p_2 : s_2 \to s_3$ to
+    yield $s_1 \to s_3$.
+  \item Linear pair $\LINPAIR{p_1}{p_2}$ first pushes two fresh component capture variables onto
+    $s_1$ before running $p_1 : (s_1, \mathsf{cvar}, \mathsf{cvar}) \to s_2$ and $p_2 : s_2 \to s_3$.
+  \item Alternative patterns $p_1 \alt p_2$ require both arms to share the same scope transition
+    $s_1 \to s_2$, reflecting Scala's requirement that alternatives bind identical variable sets.
+\end{itemize}
+Every constructor of $\mathsf{Pat}$ thus composes scope transitions directly without equality casts.
+
+\subsection{Access Modes and the Three-Element Composition Monoid}
+\label{sec:syntax-access}
+
+Elements of a capture or use set $C$ carry an access qualifier $a \in \set{\RO, \EPS, \DROP}$ on
+each term variable $x^a$ or capture variable $c^a$:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item $\RO$ grants read-only access to the underlying heap locations (forbidding mutation and
+    deallocation);
+  \item $\EPS$ is the neutral qualifier, preserving whatever read/write capability the referenced
+    variable holds;
+  \item $\DROP$ records linear consumption or explicit deallocation ($\DROPOP$) in computation use
+    budgets $U$ (value capture sets satisfy $\mathsf{acc}(C)$, meaning they contain only $\RO$ and
+    $\EPS$ entries).
+\end{itemize}
+Qualifiers are ordered by $\RO \le \EPS \le \DROP$.
+Applying an outer access mode $a$ to a capture set $C$, written $\accapply{C}{a}$, distributes over
+unions and composes qualifiers pointwise via $a \circ b$ (\Cref{fig:syntax}).
+Two entries of the multiplication table are worth noting:
+\begin{enumerate}[leftmargin=1.8em,itemsep=2pt,topsep=3pt]
+  \item $\DROP \circ \RO = \RO$: a read-only capability holds no write permission ($W = \emp$), so
+    applying $\DROP$ to a read-only view cannot upgrade it to deallocation authority;
+  \item $\RO \circ \DROP = \DROP$: once a computation budget $U$ already records deallocation of a
+    root ($D \neq \emp$), taking $\accapply{U}{\RO}$ preserves the obligation $D \subseteq W \subseteq R$
+    so monotonic subcapturing (\ruleref{SC-AccMono}) remains valid across arbitrary use sets.
+\end{enumerate}
+Under these definitions, $(\set{\RO, \EPS, \DROP}, \circ, \EPS)$ forms a monoid and semantic
+evaluation $\cdenot{\gamma}{\accapply{C}{a}} = \accapply{\cdenot{\gamma}{C}}{a}$ is an exact
+homomorphism (\Cref{lem:access-hom}).
+
+\subsection{Shapes, Capturing Types, Boxes, and Existentials}
+\label{sec:syntax-types}
+
+Types are stratified into three sorts (\Cref{fig:syntax}):
+\begin{enumerate}[leftmargin=1.8em,itemsep=2pt,topsep=3pt]
+  \item \textbf{Shape types $S$:} Base types ($\TUNIT, \TBOOL, \TNAT$), mutable cells $\TCELL$ and
+    read-only cell handles $\TREADER$, shape variables $X$, boxed capturing types $\BOX T$,
+    standard products $T_1 \times T_2$, linear products $\LINPROD{c}{T_1}{T_2}$, sums $T_1 + T_2$,
+    tag-refined shapes $\TAGGED{\kappa}{S}$, dependent arrows $(x : T_1) \to E_2$, linear consuming
+    arrows $\CONS{c}{T_1}{E_2}$, shape polymorphism $\forall [X <: S_1].\,E_2$, and capture
+    polymorphism $\CPOLY{\pi}{c <: B}{E_2}$.
+  \item \textbf{Capturing types $T = S \capt C$:} Pair a shape $S$ with a capture set $C$
+    ($S$ abbreviates $S \capt \emp$).
+  \item \textbf{Existential result types $E ::= T \mid \EXCAP{c} T$:} Classify computation results
+    that may return freshly allocated or linearly packaged capabilities.
+\end{enumerate}
+
+Allowing $T_1 \times T_2$ and $T_1 + T_2$ to take capturing types directly while restricting shape
+variables $X$ to shapes and treating $\BOX T$ as a pure shape ($\mathsf{pure}(\BOX T)$) unifies all
+three Scala~3 data representations discussed in \Cref{sec:overview-storage} without separate
+record/tuple calculi:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item A \emph{generic container} such as \smallcode{Tuple2[X, Y]} or \smallcode{Option[X]} has
+    shape $(X \capt \emp) \times (Y \capt \emp)$ or $\TUNIT + (X \capt \emp)$.
+    Instantiating $X \coloneqq \BOX T_1$ and $Y \coloneqq \BOX T_2$ produces
+    $((\BOX T_1 \times \BOX T_2) \capt \emp)$, whose outer capture set is empty.
+  \item A \emph{monomorphic case class} such as \smallcode{Raw(a: T1, b: T2)} has type
+    $(T_1 \times T_2) \capt (\cs{T_1} \cup \cs{T_2})$, storing its capturing fields unboxed.
+  \item A \emph{mixed parameterized case class} such as \smallcode{Node[X](file: Cell\textasciicircum\{c\}, elem: X)}
+    instantiated at $X \coloneqq \BOX T_2$ has type
+    $((\TCELL \capt \set{c^{\EPS}}) \times (\BOX T_2 \capt \emp)) \capt \set{c^{\EPS}}$.
+  \item A \emph{linear case class} with consumable fields has shape $\LINPROD{c}{T_1}{T_2}$, where
+    the bound capture variable $c$ names each component's own linear capability root in $T_1$ and
+    $T_2$, instantiated to disjoint consumable roots upon unpacking (\ruleref{Pat-LinPair}).
+\end{itemize}
+
+\subsection{Concrete Mutable Store, Traces, and Pattern Evaluation}
+\label{sec:syntax-eval}
+
+A store $\sigma$ is a finite sequence of cell entries, each either $\LIVE{n}$ for $n \in \mathbb{N}$
+or $\DEAD$.
+Locations $\ell \in \mathbb{N}$ index directly into $\sigma$:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item $\ALLOCOP(x)$ appends $\LIVE{\rho(x)}$ at fresh address $\ell = |\sigma|$ and emits
+    $\mathsf{alloc}(\ell)$ (\ruleref{E-Alloc});
+  \item $\READOP(x)$ and $\WRITEOP(x, y)$ require $\sigma[\ell] = \LIVE{m}$, emitting
+    $\mathsf{read}(\ell)$ or updating $\ell$ to $\LIVE{n}$ with $\mathsf{write}(\ell)$
+    (\ruleref{E-Read}, \ruleref{E-Write});
+  \item $\DROPOP(x)$ requires $\sigma[\ell] = \LIVE{m}$, overwrites entry $\ell$ in place with
+    $\DEAD$, and emits $\mathsf{drop}(\ell)$ (\ruleref{E-Drop}).
+\end{itemize}
+Attempting to read, write, or drop an unallocated or $\DEAD$ address yields $\ERR$.
+Thus both use-after-drop and double-drop manifest directly as stuck $\ERR$ states in the operational
+semantics.
+
+In the Lean~4 mechanization, expression evaluation $\mathsf{eval}$ and pattern evaluation
+$\mathsf{evalPat}$ are defined by structural recursion on an explicit fuel counter $k \in \mathbb{N}$,
+returning $\mathsf{timeout}$ when $k = 0$ and otherwise $\mathsf{ok}(v, \sigma', \tau)$ (or
+$\HIT{\rho'}{\sigma'}{\tau}$ / $\MISS{\sigma'}{\tau}$ for patterns) or $\ERR$.
+Both evaluators are deterministic and monotonic in fuel: once evaluation produces a non-timeout
+result at fuel $k_1$, any larger fuel $k_2 \ge k_1$ produces the identical outcome
+(\leanid{eval\_mono}, \leanid{evalPat\_mono}).
+
+\paragraph{Pattern evaluation and structural silence}
+Pattern evaluation $\evalpat{\sigma}{\rho_0;\,\rho_1}{v}{p}{o}$ (\Cref{fig:eval}) takes the outer
+value environment $\rho_0$ (used to look up stable targets $y$ in $\STABLE{y}$ and custom extractors
+$f$ in $\VIEWPAT{f}{p}$) and the current pattern-extended environment $\rho_1$, matching runtime
+value $v$ against $p$:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item Literal patterns $b$, $n$ and stable-identifier patterns $\STABLE{y}$ (\ruleref{P-Stable})
+    compare values using side-effect-free primitive equality $\mathsf{primEq}$ (returning $\TTRUE$
+    on equal unit, boolean, natural, or heap location values, and $\TFALSE$ on distinct values or
+    mismatched tags, without dereferencing the store).
+  \item $\OPENPAT{p}$ (\ruleref{P-Open}) unwraps $\TBOX(u)$ and matches $u$ against $p$;
+    $(\TYPEDPAT{\kappa}{p})$ (\ruleref{P-Typed}) tests $\mathsf{hasTag}(v, \kappa)$ and immediately
+    returns $\MISS{\sigma}{[]}$ when the runtime tag differs.
+  \item Custom extractor patterns $\VIEWPAT{f}{p}$ (\ruleref{P-View-Hit}, \ruleref{P-View-Miss})
+    apply closure $\rho_0(f)$ to $v$: returning $\INR(u)$ (modeling \smallcode{Some(u)}) continues
+    matching $u$ against subpattern $p$, whereas returning $\INL(u)$ (modeling \smallcode{None})
+    misses with the updated store $\sigma_1$ and trace $\tau_1$ produced by the extractor call.
+\end{itemize}
+
+A pattern $p$ is \emph{structural} ($\mathsf{struct}(p)$, \Cref{fig:syntax}) when it contains no
+custom extractor $\VIEWPAT{f}{q}$ and no equality test $\STABLE{y}$.
+Structural patterns inspect only immediate value constructors and tags; they never read, mutate,
+allocate, or drop heap cells on either outcome:
+
+\begin{theorem}[Structural Silence / \leanid{evalPat\_structural\_silent}]
+\label{thm:structural-silent}
+Let $p$ satisfy $\mathsf{struct}(p) = \mathsf{true}$.
+\begin{enumerate}[leftmargin=1.8em,itemsep=1pt,topsep=2pt]
+  \item If $\evalpat{\sigma}{\rho_0;\,\rho_1}{v}{p}{\HIT{\rho_2}{\sigma'}{\tau}}$, then
+    $\sigma' = \sigma$ and $\tau = []$.
+  \item If $\evalpat{\sigma}{\rho_0;\,\rho_1}{v}{p}{\MISS{\sigma'}{\tau}}$, then
+    $\sigma' = \sigma$ and $\tau = []$.
+\end{enumerate}
+\end{theorem}
+\Cref{thm:structural-silent} is the operational justification for rolling back linear ownership
+transfer across guardless structural pattern misses (\Cref{sec:typing-exp}).
